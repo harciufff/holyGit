@@ -189,3 +189,28 @@ test "edge spans many rows continuously and clips into viewport" {
     for x in 7..12u64 { if img2.data[(0u64 * img2.w + x) * 4u64 + 3u64] > 0u8 { top_seen = true } }
     assert top_seen
 }
+
+test "rail alpha stays >200 below filled and merge dots" {
+    let s = holygit.AppState.new("/tmp/gap")
+    s.repo = "/tmp/gap".clone(); s.repo_name = "gap".clone(); s.branch = "main".clone()
+    s.commits = [
+        holygit.Commit { hash: "c".clone(), short: "c".clone(), parents: ["merge".clone()].clone(), refs: ["main".clone()].clone(), author: "a".clone(), time: 0i64, subject: "c".clone() },
+        holygit.Commit { hash: "merge".clone(), short: "merge".clone(), parents: ["a".clone(), "b".clone()].clone(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "merge".clone() },
+        holygit.Commit { hash: "a".clone(), short: "a".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "a".clone() },
+        holygit.Commit { hash: "b".clone(), short: "b".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "b".clone() },
+    ].clone()
+    s.pixel_enabled = true; s.pixel_cell_w = 10u64; s.pixel_cell_h = 20u64
+    let img = holygit.pixel_raster.render(s, 140u64, 4u64, 0u64, 0u64)
+    // Filled dot at row 0 center y=10 radius 5.2: first 3px below upper dot (y=15..18) > 200.
+    for y in 15..19u64 {
+        let max_a = 0u8
+        for x in 7..12u64 { let a = img.data[(y * img.w + x) * 4u64 + 3u64]; if a > max_a { max_a = a } }
+        assert max_a > 200u8
+    }
+    // Merge ring at row 1 center y=30: below ring to row2 dot (y=31..34) stays > 200 on lane 0.
+    for y in 31..35u64 {
+        let max_a = 0u8
+        for x in 7..12u64 { let a = img.data[(y * img.w + x) * 4u64 + 3u64]; if a > max_a { max_a = a } }
+        assert max_a > 200u8
+    }
+}

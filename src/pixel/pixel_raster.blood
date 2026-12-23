@@ -329,7 +329,8 @@ pub fn bezier_halo_rails(mut buf: Vec<u8>, w: u64, h: u64,
         let a = pts[si]
         let b = pts[si + 1u64]
         for rx in rails.clone() {
-            if (a.x - rx) * (b.x - rx) <= 0.0 && (a.x - b.x).abs() > 0.0001 {
+            let own_lane = (rx - x0).abs() < 0.001 || (rx - x3).abs() < 0.001
+            if !own_lane && (a.x - rx) * (b.x - rx) <= 0.0 && (a.x - b.x).abs() > 0.0001 {
                 let t = (rx - a.x) / (b.x - a.x)
                 let yy = a.y + t * (b.y - a.y)
                 if yy >= 0.0 && yy <= h.to_f64() && !near_dot(rx, yy, dots.clone(), dot_excl) {
@@ -438,9 +439,9 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
             y: ((ddr * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0,
         })
     }
-    let dot_excl = dot_r + 8.0
     let rail_excl = thick * 0.5 + 2.0
     let cross_r = (line_final * line_scale + 2.0) * 2.0
+    let dot_excl = dot_r + cross_r + 4.0
 
     let i = top
     while i < end {
@@ -490,9 +491,13 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         if mut_out > 1u64 {
             let inner = if dot_r > stroke * 0.5 { dot_r - stroke * 0.5 } else { 0.0 }
             circle_erase(mut ss, sw, sh, node_x, y_c, inner)
+            // Restore the rail/curve core through the ring, clipped to the inner disc.
+            if inner > 0.0 {
+                line(mut ss, sw, sh, node_x, y_c - inner, node_x, y_c + inner, thick, nc)
+            }
             ring(mut ss, sw, sh, node_x, y_c, dot_r, stroke, nc)
         } else {
-            circle_erase(mut ss, sw, sh, node_x, y_c, dot_r)
+            // Filled dot: paint over the rail/curves, never erase under it.
             circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
         }
         if i == s.selected {
