@@ -131,61 +131,248 @@ priv fn page_size(s: holygit.AppState) -> u64 {
 // Refresh
 // ---------------------------------------------------------------------------
 
-/// Reload repo data (commits, worktrees, repo info) into the state; never crashes.
-pub fn refresh(mut s: holygit.AppState) needs { std.sys.Process } {
-    let before_hash = match visible_commit(s, s.selected) {
-        Option.Some(c) => c.hash.clone(),
-        Option.None => "",
+priv fn clone_commits(src: Vec<holygit.Commit>) -> Vec<holygit.Commit> {
+    let out: Vec<holygit.Commit> = Vec.with_capacity(src.len())
+    for i in 0..src.len() {
+        let c = src[i]
+        out.push(holygit.Commit {
+            hash: c.hash.clone(),
+            short: c.short.clone(),
+            parents: c.parents.clone(),
+            refs: c.refs.clone(),
+            author: c.author.clone(),
+            time: c.time,
+            subject: c.subject.clone(),
+        })
     }
+    out
+}
 
-    let repo_name_raw = basename(s.repo)
-    s.repo_name = repo_name_raw
-
-    let commits_err = ""
-    match holygit.git.load_commits(s.repo) {
-        Result.Ok { value } => {
-            s.commits = move value
-        },
-        Result.Err { error } => {
-            commits_err = error
-        },
+priv fn clone_worktrees(src: Vec<holygit.WorktreeInfo>) -> Vec<holygit.WorktreeInfo> {
+    let out: Vec<holygit.WorktreeInfo> = Vec.with_capacity(src.len())
+    for i in 0..src.len() {
+        let w = src[i]
+        out.push(holygit.WorktreeInfo {
+            branch: w.branch.clone(),
+            path: w.path.clone(),
+            is_main: w.is_main,
+            ahead: w.ahead,
+            behind: w.behind,
+            staged: w.staged,
+            unstaged: w.unstaged,
+            untracked: w.untracked,
+            last_subject: w.last_subject.clone(),
+            last_time: w.last_time,
+            detached: w.detached,
+        })
     }
+    out
+}
 
-    match holygit.git.load_repo_info(s.repo) {
-        Result.Ok { value } => {
-            s.branch = value.branch
-            s.ahead = value.ahead
-            s.behind = value.behind
-        },
-        Result.Err { error } => {
-            if commits_err.len() == 0 && s.commits.len() > 0 {
-                commits_err = error
+priv fn commit_subject_of(commits: Vec<holygit.Commit>, hash: str) -> str {
+    for i in 0..commits.len() {
+        if commits[i].hash == hash { return commits[i].subject.clone() }
+    }
+    "".clone()
+}
+
+priv fn commit_exists(commits: Vec<holygit.Commit>, hash: str) -> bool {
+    if hash.len() == 0 { return false }
+    for i in 0..commits.len() {
+        if commits[i].hash == hash { return true }
+    }
+    false
+}
+
+priv fn count_new_commits(old: Vec<holygit.Commit>, cur: Vec<holygit.Commit>) -> u64 {
+    let n = 0u64
+    for i in 0..cur.len() {
+        let found = false
+        for j in 0..old.len() {
+            if old[j].hash == cur[i].hash {
+                found = true
+                break
             }
-        },
+        }
+        if !found { n += 1u64 }
     }
+    n
+}
 
-    match holygit.git.load_worktrees(s.repo) {
-        Result.Ok { value } => {
-            s.worktrees = move value
-        },
-        Result.Err { error } => {
-            if commits_err.len() == 0 && s.commits.len() > 0 {
-                commits_err = error
-            }
-        },
+/// Stable signature of everything the UI draws from git data: commit order +
+/// hashes/subjects/refs, worktree summaries, and repo info. Identical signatures
+/// mean a reload can be a true no-op.
+pub fn data_sig(commits: Vec<holygit.Commit>, branch: str, ahead: u64, behind: u64, worktrees: Vec<holygit.WorktreeInfo>) -> str {
+    let out = std.text.with_capacity(512u64)
+    std.text.push(mut out, "repo:${branch}:${ahead}:${behind};")
+    for i in 0..commits.len() {
+        let c = commits[i]
+        std.text.push(mut out, c.hash)
+        std.text.push_byte(mut out, '|')
+        std.text.push(mut out, c.subject)
+        std.text.push_byte(mut out, '|')
+        for j in 0..c.refs.len() {
+            std.text.push(mut out, c.refs[j])
+            std.text.push_byte(mut out, ',')
+        }
+        std.text.push_byte(mut out, ';')
     }
+    for i in 0..worktrees.len() {
+        let w = worktrees[i]
+        std.text.push(mut out, "wt:${w.branch}:${w.path}:${w.ahead}:${w.behind}:${w.staged}:${w.unstaged}:${w.untracked}:${w.last_subject};")
+    }
+    out
+}
 
-    // Worktree selection stays in range.
+priv fn clamp_wt_selection(mut s: holygit.AppState) {
     if s.worktrees.len() == 0 {
         s.wt_selected = 0
     } else if s.wt_selected >= s.worktrees.len() {
         s.wt_selected = s.worktrees.len() - 1
     }
+}
 
-    // Selection stability by hash.
-    match visible_index_of(s, before_hash) {
+/// Reload repo data while preserving selection, scroll, view, overlay/filter and diff.
+/// Returns `true` when state changed and a redraw is needed, `false` for a no-op
+/// or a refresh queued behind a modal overlay. Never crashes on git failure.
+pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Process } {
+    // Refresh arrives mid-search or mid-confirm: hold it until the overlay closes.
+    if s.overlay == holygit.Overlay.Search || s.overlay == holygit.Overlay.ConfirmRevert {
+        s.pending_refresh = true
+        return false
+    }
+
+    // Snapshot the user's position before touching anything.
+    let prev_hash = match visible_commit(s, s.selected) {
+        Option.Some(c) => c.hash.clone(),
+        Option.None => "",
+    }
+    let prev_selected = s.selected
+    let prev_view = s.view
+    let prev_diff_hash = s.diff_hash.clone()
+    let prev_diff_scroll = s.diff_scroll
+    let prev_wt_branch = if s.wt_selected < s.worktrees.len() { s.worktrees[s.wt_selected].branch.clone() } else { "" }
+
+    // Load into locals first; keep the old data if git fails mid-flight.
+    let commits_err = ""
+    let new_commits: Vec<holygit.Commit> = Vec.new()
+    let commits_ok = false
+    match holygit.git.load_commits(s.repo) {
+        Result.Ok { value } => {
+            new_commits = move value
+            commits_ok = true
+        },
+        Result.Err { error } => { commits_err = error },
+    }
+    if !commits_ok && s.commits.len() > 0 {
+        new_commits = clone_commits(s.commits)
+    }
+
+    let new_branch = s.branch.clone()
+    let new_ahead = s.ahead
+    let new_behind = s.behind
+    match holygit.git.load_repo_info(s.repo) {
+        Result.Ok { value } => {
+            new_branch = value.branch
+            new_ahead = value.ahead
+            new_behind = value.behind
+        },
+        Result.Err { error } => {
+            if commits_err.len() == 0 && new_commits.len() > 0 { commits_err = error }
+        },
+    }
+
+    let new_worktrees: Vec<holygit.WorktreeInfo> = Vec.new()
+    let worktrees_ok = false
+    match holygit.git.load_worktrees(s.repo) {
+        Result.Ok { value } => {
+            new_worktrees = move value
+            worktrees_ok = true
+        },
+        Result.Err { error } => {
+            if commits_err.len() == 0 && new_commits.len() > 0 { commits_err = error }
+        },
+    }
+    if !worktrees_ok && s.worktrees.len() > 0 {
+        new_worktrees = clone_worktrees(s.worktrees)
+    }
+
+    let sig = data_sig(new_commits, new_branch, new_ahead, new_behind, new_worktrees)
+    let had_prev = s.last_data_sig.len() > 0
+    if had_prev && sig == s.last_data_sig {
+        // Nothing changed: no state mutation, no status message cleared, no redraw.
+        s.pending_refresh = false
+        return false
+    }
+
+    let appeared = if had_prev { count_new_commits(s.commits, new_commits) } else { 0u64 }
+
+    // Apply the new data.
+    s.repo_name = basename(s.repo)
+    s.commits = new_commits
+    s.branch = new_branch
+    s.ahead = new_ahead
+    s.behind = new_behind
+    s.worktrees = new_worktrees
+    s.last_data_sig = sig
+    s.pending_refresh = false
+    s.new_count = appeared
+
+    // Worktree selection by branch, else clamp.
+    let wt_found = false
+    if prev_wt_branch.len() > 0 {
+        for i in 0..s.worktrees.len() {
+            if s.worktrees[i].branch == prev_wt_branch {
+                s.wt_selected = i
+                wt_found = true
+                break
+            }
+        }
+    }
+    if !wt_found { clamp_wt_selection(mut s) }
+
+    // Selection stability: same hash if it survived, else nearest old index.
+    match visible_index_of(s, prev_hash) {
         Option.Some(idx) => { s.selected = idx },
-        Option.None => clamp_selection(mut s),
+        Option.None => {
+            let n = visible_count(s)
+            s.selected = if n == 0 { 0 } else if prev_selected >= n { n - 1 } else { prev_selected }
+        },
+    }
+
+    // Scroll offset stays put when it still fits.
+    let nrows = visible_count(s)
+    if nrows == 0 {
+        s.graph_top = 0
+    } else if s.graph_top >= nrows {
+        s.graph_top = nrows - 1
+    }
+
+    // Keep the diff open across refreshes when its commit still exists.
+    if prev_view == holygit.View.Diff {
+        if commit_exists(s.commits, prev_diff_hash) {
+            match holygit.git.load_diff(s.repo, prev_diff_hash) {
+                Result.Ok { value } => {
+                    s.diff = move value
+                    let lines = s.diff.lines.len()
+                    s.diff_scroll = if lines == 0 { 0 } else if prev_diff_scroll >= lines { lines - 1 } else { prev_diff_scroll }
+                    s.diff_hash = prev_diff_hash.clone()
+                    s.diff_subject = commit_subject_of(s.commits, prev_diff_hash)
+                    s.view = holygit.View.Diff
+                },
+                Result.Err { error } => {
+                    s.status = error
+                    s.status_error = true
+                },
+            }
+        } else {
+            s.view = holygit.View.Graph
+            s.diff_hash = ""
+            s.diff_subject = ""
+            s.diff_scroll = 0
+        }
+    } else {
+        s.view = prev_view
     }
 
     // main vs master for the shell's filter display.
@@ -198,8 +385,8 @@ pub fn refresh(mut s: holygit.AppState) needs { std.sys.Process } {
     }
     s.main_branch = if has_main { "main" } else { "master" }
 
-    // Skip noisy errors for an empty repo (no commits yet).
-    if commits_err.len() > 0 && (s.commits.len() > 0 || commits_err.len() > 0) {
+    // Only surface load errors; a clean reload leaves user-facing status alone.
+    if commits_err.len() > 0 && s.commits.len() > 0 {
         s.status = commits_err
         s.status_error = true
     } else if commits_err.len() == 0 {
@@ -207,6 +394,21 @@ pub fn refresh(mut s: holygit.AppState) needs { std.sys.Process } {
             s.status = ""
             s.status_error = false
         }
+    }
+    true
+}
+
+/// Reload repo data without losing the user's place; never crashes. Kept for
+/// callers that only need the side effect (startup, tests, `R`).
+pub fn refresh(mut s: holygit.AppState) needs { std.sys.Process } {
+    let _ = reload_preserving(mut s)
+}
+
+/// Apply a refresh that was queued behind a modal overlay.
+priv fn flush_pending(mut s: holygit.AppState) needs { std.sys.Process } {
+    if s.pending_refresh {
+        s.pending_refresh = false
+        let _ = reload_preserving(mut s)
     }
 }
 
@@ -254,26 +456,30 @@ priv fn on_confirm_revert(mut s: holygit.AppState, ev: terminal.Event) -> tui.Ac
             },
         }
         s.overlay = holygit.Overlay.None
+        flush_pending(mut s)
         return .Redraw
     }
     if tui.matches_chord(tui.chord('n', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
         s.overlay = holygit.Overlay.None
+        flush_pending(mut s)
         return .Redraw
     }
     .None
 }
 
-priv fn on_search_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_search_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
         s.filter = s.search.clone()
         s.overlay = holygit.Overlay.None
         s.selected = 0
         s.graph_top = 0
+        flush_pending(mut s)
         return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
         s.overlay = holygit.Overlay.None
         s.search = ""
+        flush_pending(mut s)
         return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0), ev) {
@@ -434,7 +640,7 @@ priv fn on_graph_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action 
         return do_undo(mut s)
     }
     if tui.matches_chord(tui.chord('R', 0), ev) {
-        refresh(mut s)
+        let _ = reload_preserving(mut s)
         return .Redraw
     }
     .None
@@ -533,6 +739,7 @@ pub fn on_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs {
     if s.overlay == holygit.Overlay.Help {
         if tui.matches_chord(tui.chord('?', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
             s.overlay = holygit.Overlay.None
+            flush_pending(mut s)
             return .Redraw
         }
         return .None
@@ -544,6 +751,7 @@ pub fn on_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs {
         return on_confirm_revert(mut s, ev)
     }
 
+    flush_pending(mut s)
     match s.view {
         holygit.View.Graph => on_graph_key(mut s, ev),
         holygit.View.Worktrees => on_worktrees_key(mut s, ev),
@@ -567,6 +775,9 @@ fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
         v.text("↑${s.ahead} ↓${s.behind}", foreground: th.dim, dim: true)
         if s.filter.len() > 0 {
             v.text("filter: ${s.filter}", foreground: th.yellow)
+        }
+        if s.new_count > 0u64 {
+            v.text("+${s.new_count} new", foreground: th.green)
         }
         if s.status.len() > 0 {
             v.text(s.status, foreground: if s.status_error { th.red } else { th.green })

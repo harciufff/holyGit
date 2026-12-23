@@ -1,0 +1,86 @@
+/// Tests for the live-refresh watcher: fingerprint, debounce, and real-repo change detection.
+namespace holygit.watch
+
+priv fn sh(cmd_line: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, cmd_line)
+    let out = provide { std.sys.SystemProcess } { std.sys.Process.run_status(cmd)? }
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        std.sys.Exit.Signal { .. } => false,
+        std.sys.Exit.Unknown => false,
+    }
+}
+
+test "watch should_reload debounce pure rules" {
+    // Same fingerprint never reloads.
+    assert !should_reload("a", "a", 0u64, 1_000_000_000u64, 500_000_000u64)
+    // First change passes immediately (last_reload_ns == 0 means never emitted).
+    assert should_reload("a", "b", 0u64, 750_000_000u64, 500_000_000u64)
+    // Inside the debounce floor: suppressed.
+    assert !should_reload("a", "b", 1_000_000_000u64, 1_200_000_000u64, 500_000_000u64)
+    // At/after the floor: allowed.
+    assert should_reload("a", "b", 1_000_000_000u64, 1_500_000_000u64, 500_000_000u64)
+    // Clock reset (went backwards) still allows.
+    assert should_reload("a", "b", 2_000_000_000u64, 10u64, 500_000_000u64)
+}
+
+test "watch burst of changes inside debounce window coalesces into one reload" {
+    // 10 distinct samples 100ms apart, first at t=100ms. Emit at 100ms, then the
+    // next 4 fall inside the 500ms floor, then one emission at 600ms.
+    let samples: Vec<str> = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+    let emits = count_reloads(samples, 100_000_000u64, 500_000_000u64)
+    assert emits == 2u64
+    // Unchanged samples never emit again.
+    let steady: Vec<str> = ["a", "a", "a", "a", "a"]
+    assert count_reloads(steady, 100_000_000u64, 500_000_000u64) == 1u64
+}
+
+test "watch fingerprint changes when HEAD refs or worktree HEAD change" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/holygit-watch-fp"
+        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.make_dir_all("${dir}/.git/refs/heads")?
+        std.sys.write_text("${dir}/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.write_text("${dir}/.git/refs/heads/main", "1111111111111111111111111111111111111111\n")?
+        let base = fingerprint(dir)
+        assert base.len() > 0u64
+        // Stable across identical reads.
+        assert fingerprint(dir) == base
+        // HEAD change.
+        std.sys.write_text("${dir}/.git/HEAD", "ref: refs/heads/other\n")?
+        let after_head = fingerprint(dir)
+        assert after_head != base
+        // Ref content change.
+        std.sys.write_text("${dir}/.git/refs/heads/main", "2222222222222222222222222222222222222222\n")?
+        let after_ref = fingerprint(dir)
+        assert after_ref != after_head
+        // Linked worktree HEAD change.
+        std.sys.Fs.make_dir_all("${dir}/.git/worktrees/wt1")?
+        std.sys.write_text("${dir}/.git/worktrees/wt1/HEAD", "ref: refs/heads/side\n")?
+        let after_wt = fingerprint(dir)
+        assert after_wt != after_ref
+        std.sys.write_text("${dir}/.git/worktrees/wt1/HEAD", "ref: refs/heads/side2\n")?
+        assert fingerprint(dir) != after_wt
+        std.sys.Fs.remove_tree(dir)?
+    }
+}
+
+test "watch fingerprint changes after an external commit in a real repo" {
+    provide { std.sys.Host } {
+        let dir = "/tmp/holygit-watch-live"
+        let _ = sh("rm -rf $dir && mkdir -p $dir && cd $dir && git init -q -b main && git config user.email a@b.c && git config user.name Fixture && printf 'one\\n' > a.txt && git add a.txt && git commit -q -m 'docs: initial'")?
+        let f1 = fingerprint(dir)
+        let f2 = fingerprint(dir)
+        assert f1 == f2
+        let _ = sh("cd $dir && printf 'two\\n' > b.txt && git add b.txt && git commit -q -m 'feat: two'")?
+        let f3 = fingerprint(dir)
+        assert f3 != f1
+        let _ = sh("cd $dir && git checkout -q -b lane/x && git branch -q -D main 2>/dev/null || true")?
+        // A new branch changes refs/ even without commits.
+        let _ = sh("cd $dir && git checkout -q main 2>/dev/null || git checkout -q master; git branch -q sidebranch")?
+        let f4 = fingerprint(dir)
+        assert f4 != f3
+    }
+}

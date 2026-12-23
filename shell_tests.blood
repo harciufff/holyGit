@@ -169,3 +169,152 @@ test "shell base64 helper matches reference vectors" {
     assert base64_encode("foo") == "Zm9v"
     assert base64_encode("foobar") == "Zm9vYmFy"
 }
+
+// ---------------------------------------------------------------------------
+// Live-refresh reload tests against throwaway /tmp repos
+// ---------------------------------------------------------------------------
+
+priv fn sh(cmd_line: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, cmd_line)
+    let out = provide { std.sys.SystemProcess } { std.sys.Process.run_status(cmd)? }
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        std.sys.Exit.Signal { .. } => false,
+        std.sys.Exit.Unknown => false,
+    }
+}
+
+priv fn watch_repo(tag: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let dir = "/tmp/holygit-watch-${tag}"
+    let _ = sh("rm -rf $dir && mkdir -p $dir && cd $dir && git init -q -b main && git config user.email a@b.c && git config user.name Fixture && printf 'one\\n' > a.txt && git add a.txt && git commit -q -m 'docs: initial' && printf 'two\\n' > b.txt && git add b.txt && git commit -q -m 'feat: second'")?
+    dir
+}
+
+test "shell reload preserves selection by hash across new commits" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = watch_repo("sel")?
+        let s = holygit.AppState.new(repo.clone())
+        refresh(mut s)
+        assert s.commits.len() == 2u64
+        // Select the older commit (index 1).
+        s.selected = 1u64
+        let wanted = s.commits[1].hash.clone()
+        let _ = sh("cd $repo && printf 'z\\n' > z.txt && git add z.txt && git commit -q -m 'feat: new head'")?
+        let changed = reload_preserving(mut s)
+        assert changed
+        assert s.commits.len() == 3u64
+        assert s.selected == 2u64
+        assert s.commits[s.selected].hash == wanted
+        assert s.new_count == 1u64
+        // Subtle +N new status-bar indicator.
+        let app = tui.TestApp.new<holygit.Msg>(90u16, 20u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("+1 new")
+    }
+}
+
+test "shell reload missing selection falls to nearest index not top" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = watch_repo("miss")?
+        let s = holygit.AppState.new(repo.clone())
+        refresh(mut s)
+        assert s.commits.len() == 2u64
+        // Fabricate a selected hash that will not exist after the reload, at index 1.
+        let fake = holygit.Commit {
+            hash: "ffffffffffffffffffffffffffffffffffffffff".clone(),
+            short: "fffffff".clone(),
+            parents: Vec.new(),
+            refs: Vec.new(),
+            author: "x".clone(),
+            time: 0i64,
+            subject: "ghost".clone(),
+        }
+        s.commits[1] = fake
+        s.selected = 1u64
+        let _ = sh("cd $repo && printf 'z\\n' > z.txt && git add z.txt && git commit -q -m 'feat: new head'")?
+        let changed = reload_preserving(mut s)
+        assert changed
+        assert s.commits.len() == 3u64
+        // Old index 1 is preserved (now the second commit), never jumped to top.
+        assert s.selected == 1u64
+        assert s.selected != 0u64
+    }
+}
+
+test "shell identical reload is a no-op and keeps status" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = watch_repo("noop")?
+        let s = holygit.AppState.new(repo.clone())
+        refresh(mut s)
+        s.selected = 1u64
+        s.status = "Copied hash".clone()
+        s.status_error = false
+        let sig = s.last_data_sig.clone()
+        assert sig.len() > 0u64
+        let changed = reload_preserving(mut s)
+        assert !changed
+        assert s.last_data_sig == sig
+        assert s.status == "Copied hash"
+        assert s.selected == 1u64
+        assert s.commits.len() == 2u64
+        assert s.new_count == 0u64
+    }
+}
+
+test "shell refresh queued during search applies when overlay closes" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = watch_repo("queue")?
+        let s = holygit.AppState.new(repo.clone())
+        refresh(mut s)
+        s.selected = 1u64
+        s.overlay = holygit.Overlay.Search
+        s.search = "feat".clone()
+        let _ = sh("cd $repo && printf 'z\\n' > z.txt && git add z.txt && git commit -q -m 'feat: new head'")?
+        let changed = reload_preserving(mut s)
+        assert !changed
+        assert s.pending_refresh
+        assert s.commits.len() == 2u64
+        // Esc closes search and flushes the queued reload.
+        assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert !s.pending_refresh
+        assert s.commits.len() == 3u64
+    }
+}
+
+test "shell reload keeps open diff and scroll across refresh" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = watch_repo("diff")?
+        let s = holygit.AppState.new(repo.clone())
+        refresh(mut s)
+        let head = s.commits[0].hash.clone()
+        s.diff_hash = head.clone()
+        s.diff_subject = s.commits[0].subject.clone()
+        s.view = holygit.View.Diff
+        s.diff_scroll = 2u64
+        let _ = sh("cd $repo && printf 'z\\n' > z.txt && git add z.txt && git commit -q -m 'feat: new head'")?
+        let changed = reload_preserving(mut s)
+        assert changed
+        assert s.view == holygit.View.Diff
+        assert s.diff_hash == head
+        assert s.diff_scroll == 2u64
+        assert s.commits.len() == 3u64
+    }
+}
+
+test "shell parse_cli handles repo path and --no-watch" {
+    let a = holygit.parse_cli(["--no-watch", "/tmp/repo"])
+    assert a.repo == "/tmp/repo"
+    assert !a.watch
+    let b = holygit.parse_cli(["/tmp/repo"])
+    assert b.repo == "/tmp/repo"
+    assert b.watch
+    let c = holygit.parse_cli([])
+    assert c.repo == "."
+    assert c.watch
+    let d = holygit.parse_cli(["--no-watch"])
+    assert d.repo == "."
+    assert !d.watch
+}

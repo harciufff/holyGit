@@ -99,11 +99,33 @@ pub fn lane_color(i: u64) -> tui.Color {
     }
 }
 
-/// Repo path from argv[0] or the current directory (`.`).
+/// Parsed command-line arguments: repo path (first non-flag argument, `.` by default)
+/// and whether the live watcher should run (`--no-watch` turns it off).
+pub struct CliArgs {
+    pub repo: str = ".",
+    pub watch: bool = true,
+}
+
+/// Pure argv parser: flags may appear before or after the repo path.
+pub fn parse_cli(args: Vec<str>) -> CliArgs {
+    let out = CliArgs { repo: ".", watch: true }
+    let repo_set = false
+    for a in args {
+        if a == "--no-watch" {
+            out.watch = false
+        } else if a.len() > 0 && a.byte(0) == '-' {
+            // Unknown flag: ignore.
+        } else if !repo_set {
+            out.repo = a.clone()
+            repo_set = true
+        }
+    }
+    out
+}
+
+/// Repo path from argv (first non-flag argument) or the current directory (`.`).
 pub fn repo_path() -> str needs { std.sys.Env } {
-    let args = std.os.args()
-    if args.len() > 0 { return args[0].clone() }
-    ".".clone()
+    parse_cli(std.os.args()).repo
 }
 
 pub struct AppState {
@@ -133,6 +155,12 @@ pub struct AppState {
     /// Visible graph rows, updated on every draw (for page movement).
     pub page_rows: u64 = 20,
     pub main_branch: str = "main",
+    /// Fingerprint of the last applied data set (commits + worktrees + repo info).
+    pub last_data_sig: str = "",
+    /// A watcher refresh arrived while an overlay blocked it; apply when the overlay closes.
+    pub pending_refresh: bool = false,
+    /// Number of commits that appeared in the last reload (status-bar indicator).
+    pub new_count: u64 = 0,
 }
 
 pub fn AppState.new(repo: str) -> AppState {

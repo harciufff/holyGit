@@ -1,0 +1,212 @@
+/// Live refresh: portable polling watcher over a repo's `.git` state.
+///
+/// No inotify/kqueue/FSEvents: every `poll_ms` the task walks the `.git` state,
+/// builds a fingerprint string, and only emits `Msg.Refresh` when it changed and
+/// the debounce floor (`min_reload_ns`) has passed since the last emission.
+namespace holygit.watch
+
+/// How often the watcher samples the repo.
+pub const POLL_MS: i64 = 750
+
+/// Maximum reload rate: at most one refresh per 500ms.
+pub const MIN_RELOAD_NS: u64 = 500_000_000u64
+
+// ---------------------------------------------------------------------------
+// Pure bits (testable without a repo)
+// ---------------------------------------------------------------------------
+
+/// True when `now` differs from `prev` and the debounce floor has elapsed.
+/// A `last_reload_ns` of `0` means nothing has been emitted yet, so the first
+/// change passes immediately. A clock that went backwards also passes.
+pub fn should_reload(prev: str, now: str, last_reload_ns: u64, now_ns: u64, min_interval_ns: u64) -> bool {
+    if now == prev { return false }
+    if last_reload_ns == 0u64 { return true }
+    if now_ns < last_reload_ns { return true }
+    now_ns - last_reload_ns >= min_interval_ns
+}
+
+/// Simulate a burst of fingerprint samples against the debounce rule; returns how
+/// many reloads the filter emits. Pure helper used by tests and documented as the
+/// coalescing policy: a burst inside one debounce window costs one reload.
+pub fn count_reloads(samples: Vec<str>, interval_ns: u64, min_interval_ns: u64) -> u64 {
+    let prev = ""
+    let last = 0u64
+    let emitted = 0u64
+    let t = interval_ns
+    for sample in samples {
+        if should_reload(prev, sample, last, t, min_interval_ns) {
+            emitted += 1u64
+            last = t
+            prev = sample.clone()
+        } else if sample != prev {
+            // Still changed but debounced: remember the baseline only once emitted,
+            // so the next tick after the floor sees the change again.
+        }
+        t += interval_ns
+    }
+    emitted
+}
+
+// ---------------------------------------------------------------------------
+// Filesystem helpers
+// ---------------------------------------------------------------------------
+
+priv fn read_opt(path: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+}
+
+priv fn append_file(mut out: str, path: str) needs { std.sys.Fs } {
+    std.text.push(mut out, read_opt(path))
+}
+
+priv fn stat_opt(path: str) -> Option<std.sys.Stat> needs { std.sys.Fs } {
+    try {
+        Option.Some(std.sys.Fs.stat(path)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+}
+
+/// Append `len:mtime_ns` for a file; empty when it does not exist.
+priv fn append_stat(mut out: str, path: str) needs { std.sys.Fs } {
+    match stat_opt(path) {
+        Option.Some(st) => {
+            std.text.push_u64(mut out, st.len)
+            std.text.push_byte(mut out, ':')
+            std.text.push_i64(mut out, st.modified.ns)
+        },
+        Option.None => {},
+    }
+}
+
+/// `gitdir: <path>` from a worktree `.git` file, or the joined `.git` directory.
+fn resolve_git_dir(repo: str) -> str needs { std.sys.Fs } {
+    let dot = std.path.join(repo, ".git")
+    let is_dir = match stat_opt(dot) {
+        Option.Some(st) => st.kind == std.sys.FileKind.Dir,
+        Option.None => false,
+    }
+    if is_dir { return dot }
+    let text = std.text.trim(read_opt(dot))
+    if text.len() > 9u64 && text[0u64..8u64] == "gitdir: " {
+        let rest = text[8u64..text.len()].clone()
+        if rest.len() > 0u64 && rest.byte(0u64) == '/' {
+            return rest
+        }
+        return std.path.join(repo, rest)
+    }
+    dot
+}
+
+/// Recursively append `rel_name=<content-or-stat>;` for every file under `dir`,
+/// sorted by name so directory iteration order never skews the fingerprint.
+fn append_tree(mut out: str, dir: str, rel: str) needs { std.sys.Fs } {
+    let names: Vec<str> = Vec.new()
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            names.push(e.name.clone())
+        }
+    } catch {
+        std.sys.IoError { .. } => return,
+    }
+    names.sort()
+    for name in names {
+        let child = std.path.join(dir, name)
+        let rel_child = if rel.len() == 0u64 { name.clone() } else { "${rel}/${name}" }
+        let is_dir = match stat_opt(child) {
+            Option.Some(st) => st.kind == std.sys.FileKind.Dir,
+            Option.None => false,
+        }
+        if is_dir {
+            std.text.push(mut out, "${rel_child}/;")
+            append_tree(mut out, child, rel_child)
+        } else {
+            std.text.push(mut out, rel_child)
+            std.text.push_byte(mut out, '=')
+            append_file(mut out, child)
+            std.text.push_byte(mut out, ';')
+        }
+    }
+}
+
+/// Fingerprint every per-worktree state file under `.git/worktrees`.
+fn append_worktrees(mut out: str, dir: str) needs { std.sys.Fs } {
+    let names: Vec<str> = Vec.new()
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            names.push(e.name.clone())
+        }
+    } catch {
+        std.sys.IoError { .. } => return,
+    }
+    names.sort()
+    for name in names {
+        let wt = std.path.join(dir, name)
+        std.text.push(mut out, "wt:${name}:HEAD=")
+        append_file(mut out, std.path.join(wt, "HEAD"))
+        std.text.push(mut out, ":index=")
+        append_stat(mut out, std.path.join(wt, "index"))
+        std.text.push_byte(mut out, ';')
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fingerprint
+// ---------------------------------------------------------------------------
+
+/// A string that changes whenever the repo's visible Git state changes:
+/// HEAD, refs (recursively, by content), packed-refs, index, and every linked
+/// worktree's HEAD/index. Fs-only, portable, and cheap enough to poll.
+pub fn fingerprint(repo: str) -> str needs { std.sys.Fs } {
+    let git_dir = resolve_git_dir(repo)
+    let out = std.text.with_capacity(1024u64)
+    std.text.push(mut out, "HEAD=")
+    append_file(mut out, std.path.join(git_dir, "HEAD"))
+    std.text.push(mut out, ";refs=")
+    append_tree(mut out, std.path.join(git_dir, "refs"), "")
+    std.text.push(mut out, ";packed=")
+    append_stat(mut out, std.path.join(git_dir, "packed-refs"))
+    std.text.push(mut out, ";index=")
+    append_stat(mut out, std.path.join(git_dir, "index"))
+    std.text.push(mut out, ";worktrees=")
+    append_worktrees(mut out, std.path.join(git_dir, "worktrees"))
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Polling task
+// ---------------------------------------------------------------------------
+
+/// Background poller: samples the fingerprint every `POLL_MS` and sends
+/// `Msg.Refresh` (plus a wake) when it changes and the debounce floor allows.
+/// Stops when the channel is closed (tui.run exited).
+pub fn poll_loop(repo: str, inbox: std.sync.Channel<holygit.Msg>, waker: terminal.Waker) needs { std.sys.Fs, std.sys.Clock, terminal.TermWakeSys } {
+    let prev = fingerprint(repo)
+    let timer = std.time.Timer.start()
+    let last_emit_ns = 0u64
+    loop {
+        if std.sync.Channel.is_closed(inbox) { return }
+        std.time.sleep(std.time.millis(POLL_MS))
+        if std.sync.Channel.is_closed(inbox) { return }
+        let now_fp = fingerprint(repo)
+        let now_ns = std.time.Timer.elapsed_ns(timer)
+        if should_reload(prev, now_fp, last_emit_ns, now_ns, MIN_RELOAD_NS) {
+            match std.sync.Channel.send(inbox, holygit.Msg.Refresh) {
+                Result.Ok { .. } => {
+                    prev = now_fp
+                    last_emit_ns = now_ns
+                    let _ = waker.wake()
+                },
+                Result.Err { error } => match error {
+                    std.sync.SendError.Closed { .. } => return,
+                    std.sync.SendError.Full { .. } => {},
+                },
+            }
+        }
+    }
+}
