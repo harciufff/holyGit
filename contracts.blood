@@ -208,20 +208,5 @@ pub fn filtered_commits(s: AppState) -> Vec<Commit> {
         }
         return all
     }
-    let needle = std.text.lower(s.filter)
-    let out: Vec<Commit> = Vec.with_capacity(s.commits.len())
-    for c in s.commits {
-        if std.text.lower(c.subject).contains(needle) || std.text.lower(c.hash).contains(needle) {
-            out.push(Commit {
-                hash: c.hash.clone(),
-                short: c.short.clone(),
-                parents: c.parents.clone(),
-                refs: c.refs.clone(),
-                author: c.author.clone(),
-                time: c.time,
-                subject: c.subject.clone(),
-            })
-        }
-    }
-    out
+    holygit.fuzzy.rank_commits(s.filter, s.commits)
 }

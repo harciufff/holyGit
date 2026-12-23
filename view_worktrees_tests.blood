@@ -94,12 +94,16 @@ test "narrow 70 col keeps branch names paths and subjects" {
 
 test "badges show locked prunable bare upstream gone and conflicted" {
     let s = fixture_state()
-    s.worktrees[1].locked = true
-    s.worktrees[1].locked_reason = "agent busy".clone()
-    s.worktrees[1].upstream_gone = true
-    s.worktrees[1].conflicted = 2u64
-    s.worktrees[2].prunable = true
-    s.worktrees[2].prunable_reason = "missing path".clone()
+    let w1 = s.worktrees[1].clone()
+    w1.locked = true
+    w1.locked_reason = "agent busy".clone()
+    w1.upstream_gone = true
+    w1.conflicted = 2u64
+    s.worktrees[1] = w1.clone()
+    let w2 = s.worktrees[2].clone()
+    w2.prunable = true
+    w2.prunable_reason = "missing path".clone()
+    s.worktrees[2] = w2.clone()
     let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("[locked]")

@@ -211,9 +211,9 @@ priv fn draw_card(
                         if w.bare {
                             v.text("[bare]", foreground: dim, bold: true)
                         }
-                        if wl.len() > 0u64 {
-                            v.text(wl, foreground: red, bold: true)
-                        }
+                    }
+                    if wl.len() > 0u64 {
+                        v.text(wl, foreground: red, bold: true, width: .Fill)
                     }
                 }
             }

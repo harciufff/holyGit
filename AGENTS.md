@@ -297,3 +297,13 @@ theme choice, Windows support, plugin system, telemetry, accounts.
 - README: one-command run instructions for Linux and macOS (Ghostty on both), screenshot or GIF,
   key table, the safety model, and the list of Blood workarounds in use.
 - Update this file when decisions change. Stale instructions are bugs.
+
+## v2 polish (worktrees + restored cut features)
+
+- `WorktreeInfo` is Gitunia-grade: path, head, branch, detached, bare, locked (+reason), prunable (+reason), is-main, ahead/behind vs main and upstream (upstream-gone flag), staged/changed/untracked/conflicted counts, dirty_files, last commit subject/time.
+- Worktree view is an adaptive 1/2/3-column card grid (never a list): lane-colored left accent strip matching graph lanes, badges `[main] [locked] [prunable] [bare]`, state line `S M ? U`, `↑ ↓`, warning badge for overlapping dirty files.
+- Worktree keys: `j/k/h/l` or arrows move, `Enter` filters graph to branch, `y` copies path (OSC 52), `d` remove (confirm; locked refused even with force; branch kept), `p` prune (confirm), `l` lock/unlock, `w` overlapping-file warnings. `o`/cd-wrapper is still cut.
+- Graph: branch labels show `[branch ⌂]` when checked out in a linked worktree; a pinned `▸ Uncommitted changes S/M/?` pseudo-row appears when the current worktree is dirty.
+- Same-file conflict warnings from `conflicts.blood` (pure, tested); ignored files absent, clean worktrees never warn.
+- Search is fuzzy (pure scorer in `fuzzy.blood`: subsequence + contiguity/case/word-boundary bonuses, ranks subject/author/hash/refs). Diff view has a pure keyword/string/comment/number highlighter capped at 500 lines, plain fallback for unknown types. (`pkg/fuzzy` and `pkg/syntax` are not direct deps; implementations are local and pure.)
+- Binary name remains `holy`.
