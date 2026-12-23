@@ -165,3 +165,41 @@ test "graph_layout_deep_merge_stack_never_crashes" {
         i += 1
     }
 }
+
+priv fn frames_text(commits: Vec<holygit.Commit>) -> str {
+    let rows = holygit.graph.layout(commits)
+    let parts: Vec<str> = Vec.new()
+    for r in rows {
+        parts.push(holygit.graph.frame(r))
+    }
+    std.text.join(parts, "|")
+}
+
+test "graph_frame_linear_merge_octopus_crisscross" {
+    let linear: Vec<holygit.Commit> = Vec.new()
+    linear.push(c("cccc", ["bbbb"]))
+    linear.push(c("bbbb", ["aaaa"]))
+    linear.push(c("aaaa", []))
+    assert frames_text(linear) == "●|●|●"
+
+    let merge: Vec<holygit.Commit> = Vec.new()
+    merge.push(c("mmmm", ["aaaa", "bbbb"]))
+    merge.push(c("aaaa", ["base"]))
+    merge.push(c("bbbb", ["base"]))
+    merge.push(c("base", []))
+    assert frames_text(merge) == "○╮|●│|├●|●"
+
+    let octopus: Vec<holygit.Commit> = Vec.new()
+    octopus.push(c("oooo", ["aaaa", "bbbb", "dddd"]))
+    octopus.push(c("aaaa", []))
+    octopus.push(c("bbbb", []))
+    octopus.push(c("dddd", []))
+    assert frames_text(octopus) == "○┬╮|●││| ●│|  ●"
+
+    let cross: Vec<holygit.Commit> = Vec.new()
+    cross.push(c("aaaa", ["bbbb", "cccc"]))
+    cross.push(c("bbbb", ["dddd"]))
+    cross.push(c("cccc", ["dddd"]))
+    cross.push(c("dddd", []))
+    assert frames_text(cross) == "○╮|●│|├●|●"
+}

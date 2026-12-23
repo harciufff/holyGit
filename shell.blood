@@ -126,6 +126,61 @@ priv fn page_size(s: holygit.AppState) -> u64 {
     let p = s.page_rows / 2
     if p == 0 { 1 } else { p }
 }
+priv fn load_more(mut s: holygit.AppState) needs { std.sys.Process } {
+    if s.filter.len() > 0u64 { return }
+    if s.commit_total > 0u64 && s.commits.len() < s.commit_total {
+        match holygit.git.load_commits_page(s.repo, s.commits.len(), 500u64) {
+            Result.Ok { value } => {
+                for c in value {
+                    s.commits.push(c.clone())
+                }
+            },
+            Result.Err { .. } => (),
+        }
+    }
+}
+
+priv fn load_all_commits(mut s: holygit.AppState) needs { std.sys.Process } {
+    if s.filter.len() > 0u64 { return }
+    if s.commit_total == 0u64 { return }
+    let guard = 0u64
+    while s.commits.len() < s.commit_total && guard < 1000u64 {
+        let before = s.commits.len()
+        load_more(mut s)
+        if s.commits.len() == before { break }
+        guard += 1u64
+    }
+}
+
+priv fn viewport_page(s: holygit.AppState) -> u64 {
+    if s.page_rows > 1u64 { s.page_rows - 1u64 } else { 20u64 }
+}
+
+/// Keep the selected row inside the visible viewport.
+priv fn ensure_visible(mut s: holygit.AppState) {
+    let page = viewport_page(s)
+    let n = visible_count(s)
+    if n == 0u64 {
+        s.selected = 0u64
+        s.graph_top = 0u64
+        return
+    }
+    if s.selected < s.graph_top { s.graph_top = s.selected }
+    if s.selected >= s.graph_top + page { s.graph_top = s.selected - page + 1u64 }
+    let max_top = if n > page { n - page } else { 0u64 }
+    if s.graph_top > max_top { s.graph_top = max_top }
+}
+
+/// Prefetch the next page when the viewport approaches the loaded tail.
+priv fn maybe_prefetch(mut s: holygit.AppState) needs { std.sys.Process } {
+    let page = viewport_page(s)
+    let n = s.commits.len()
+    if s.filter.len() == 0u64 && n < s.commit_total && s.selected + page * 2u64 + 32u64 >= n {
+        load_more(mut s)
+        ensure_visible(mut s)
+    }
+}
+
 
 // ---------------------------------------------------------------------------
 // Refresh
@@ -301,7 +356,8 @@ pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Proces
     let commits_err = ""
     let new_commits: Vec<holygit.Commit> = Vec.new()
     let commits_ok = false
-    match holygit.git.load_commits(s.repo) {
+    let want = if s.commits.len() > 500u64 { s.commits.len() } else { 500u64 }
+    match holygit.git.load_commits_page(s.repo, 0u64, want) {
         Result.Ok { value } => {
             new_commits = move value
             commits_ok = true
@@ -359,6 +415,8 @@ pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Proces
     s.ahead = new_ahead
     s.behind = new_behind
     s.worktrees = new_worktrees
+    s.commit_total = holygit.git.count_commits(s.repo)
+    if s.commit_total < s.commits.len() { s.commit_total = s.commits.len() }
     s.last_data_sig = sig
     s.pending_refresh = false
     s.new_count = appeared
@@ -661,13 +719,16 @@ priv fn on_graph_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action 
         s.quit = true
         return .Quit
     }
-    if tui.matches_chord(tui.chord('j', 0), ev) {
+    if tui.matches_chord(tui.chord('j', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
         let n = visible_count(s)
         if n > 0 && s.selected + 1 < n { s.selected += 1 }
+        maybe_prefetch(mut s)
+        ensure_visible(mut s)
         return .Redraw
     }
-    if tui.matches_chord(tui.chord('k', 0), ev) {
+    if tui.matches_chord(tui.chord('k', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
         if s.selected > 0 { s.selected -= 1 }
+        ensure_visible(mut s)
         return .Redraw
     }
     if tui.matches_chord(tui.chord('g', 0), ev) {
@@ -676,22 +737,27 @@ priv fn on_graph_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action 
         return .Redraw
     }
     if tui.matches_chord(tui.chord('G', 0), ev) {
+        load_all_commits(mut s)
         let n = visible_count(s)
         s.selected = if n == 0 { 0 } else { n - 1 }
+        ensure_visible(mut s)
         return .Redraw
     }
-    if tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+    if tui.matches_chord(tui.chord(terminal.KEY_PAGE_DOWN, 0), ev) || tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+        let page = viewport_page(s)
         let n = visible_count(s)
-        let page = page_size(s)
         if n > 0 {
             let target = s.selected + page
             s.selected = if target >= n { n - 1 } else { target }
         }
+        maybe_prefetch(mut s)
+        ensure_visible(mut s)
         return .Redraw
     }
-    if tui.matches_chord(tui.chord('u', terminal.MOD_CTRL), ev) {
-        let page = page_size(s)
+    if tui.matches_chord(tui.chord(terminal.KEY_PAGE_UP, 0), ev) || tui.matches_chord(tui.chord('u', terminal.MOD_CTRL), ev) {
+        let page = viewport_page(s)
         if s.selected > page { s.selected -= page } else { s.selected = 0 }
+        ensure_visible(mut s)
         return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
@@ -945,6 +1011,26 @@ pub fn on_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs {
         s.quit = true
         return .Quit
     }
+    // Mouse wheel scrolls the graph viewport.
+    match ev {
+        terminal.Event.Mouse { kind, .. } => {
+            if s.overlay == holygit.Overlay.None && s.view == holygit.View.Graph {
+                let step = 3u64
+                if kind == terminal.MOUSE_SCROLL_DOWN {
+                    let n = visible_count(s)
+                    if n > 0u64 && s.selected + step < n { s.selected += step } else if n > 0u64 { s.selected = n - 1u64 }
+                    maybe_prefetch(mut s)
+                    ensure_visible(mut s)
+                    return .Redraw
+                } else if kind == terminal.MOUSE_SCROLL_UP {
+                    if s.selected > step { s.selected -= step } else { s.selected = 0u64 }
+                    ensure_visible(mut s)
+                    return .Redraw
+                }
+            }
+        },
+        _ => {},
+    }
 
     // Overlays take precedence over the active view.
     if s.overlay == holygit.Overlay.Help {
@@ -1026,8 +1112,14 @@ fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let branch = if s.branch.len() > 0 { s.branch.clone() } else { "-".clone() }
     let dirty = current_dirty(s)
     let counts = "↑${s.ahead} ↓${s.behind}"
+    let total_n = if s.commit_total > 0u64 { s.commit_total } else { s.commits.len() }
+    let pos_text = if s.view == holygit.View.Graph && total_n > 0u64 {
+        let cur = if s.selected + 1u64 > total_n { total_n } else { s.selected + 1u64 }
+        "${cur}/${total_n}".clone()
+    } else { "".clone() }
     let left_len = repo_name.len() + 1u64 + branch.len() + 1u64 + counts.len() +
-        (if dirty.len() > 0u64 { dirty.len() + 1u64 } else { 0u64 })
+        (if dirty.len() > 0u64 { dirty.len() + 1u64 } else { 0u64 }) +
+        (if pos_text.len() > 0u64 { pos_text.len() + 1u64 } else { 0u64 })
     let avail = if vw > left_len + 4u64 { vw - left_len - 4u64 } else { 0u64 }
     let hints = fit_hints(avail)
     v.row_keyed("status", width: .Fill, height: .fixed(1), gap: 1, background: base.raised, padding: .x(1)) { v =>
@@ -1036,6 +1128,9 @@ fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
         v.text(counts, foreground: th.dim, dim: true)
         if dirty.len() > 0u64 {
             v.text(dirty, foreground: th.yellow)
+        }
+        if pos_text.len() > 0u64 {
+            v.text(pos_text, foreground: th.dim, dim: true)
         }
         if s.filter.len() > 0 {
             v.text("filter: ${s.filter}", foreground: th.yellow)
@@ -1062,8 +1157,8 @@ priv fn help_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let h = if vh < h0 { vh } else { h0 }
     tui.kit.modal(mut v, "help", "holyGit keys", width: .fixed(w), height: .fixed(h)) { v =>
         v.text("j/k/h/l     move selection / grid", foreground: .{})
-        v.text("g / G       top / bottom")
-        v.text("Ctrl-d/u    half page")
+        v.text("● normal  ○ merge  bold = HEAD  wheel scrolls", foreground: .{})
+        v.text("g/G top/bottom  Ctrl-d/u half page")
         v.text("/           search subjects and hashes")
         v.text("Enter       open diff / filter graph")
         v.text("r           revert selected commit")

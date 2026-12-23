@@ -33,10 +33,11 @@ test "view_graph_draws_subjects_hashes_and_chips" {
     // short hashes
     assert app.contains("a1b2c3d")
     assert app.contains("e5f6a1b")
-    // ref chips: merged labels hidden by default (main stays)
-    assert app.contains("[main]")
-    assert !app.contains("[origin/main]")
-    assert !app.contains("[lane/graph]")
+    // inline pills: merged labels hidden by default (main stays)
+    assert app.contains("main")
+    assert !app.contains("origin/main")
+    assert !holygit.view_graph.hidden_refs(s).contains("main")
+    assert holygit.view_graph.hidden_refs(s).contains("lane/graph")
     // author and relative times (baseline is newest commit 1766500000)
     assert app.contains("harjeet")
     assert app.contains("agent")
@@ -46,7 +47,8 @@ test "view_graph_draws_subjects_hashes_and_chips" {
     assert app.row(0u64).contains("●")
     assert !app.row(0u64).contains("│")
     assert app.row(1u64).contains("○")
-    assert app.row(1u64).contains("│")
+    assert app.row(1u64).contains("╮")
+    assert app.row(2u64).contains("│")
 }
 
 test "view_graph_selected_row_highlight_changes_output" {
@@ -82,20 +84,18 @@ test "view_graph_scrolls_from_graph_top" {
 test "view_graph_narrow_terminal_drops_author_then_time" {
     let s = fixture_state()
 
-    // 70 cols: author dropped, relative time still present, subject kept.
+    // 70 cols: author still present, date present, subject kept.
     let app70 = tui.TestApp.new<holygit.Msg>(70u16, 24u16)
     app70.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert !app70.contains("harjeet")
-    assert app70.contains("[main]")
-    assert app70.contains("feat: merge lane/graph into main")
+    assert app70.contains("harjeet")
+    assert app70.contains("main")
     assert app70.contains("2h")
 
-    // 50 cols: time dropped too; graph + refs + hash + subject remain.
+    // 50 cols: author and date dropped; graph + pill + hash + subject remain.
     let app50 = tui.TestApp.new<holygit.Msg>(50u16, 24u16)
     app50.draw { mut v => holygit.view_graph.draw(s, mut v) }
     assert !app50.contains("harjeet")
     assert !app50.contains("now")
-    assert app50.contains("[main]")
     assert app50.contains("a1b2c3d")
     assert app50.contains("feat:")
 }
@@ -120,11 +120,11 @@ test "view_graph_worktree_marker_for_linked_branch_only" {
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
     // Linked (non-main) worktree branches carry the ASCII wt marker.
-    assert app.contains("[lane/graph wt]")
-    assert app.contains("[lane/git wt]")
+    assert app.contains("lane/graph wt")
+    assert app.contains("lane/git wt")
     // Main worktree branch stays plain.
-    assert app.contains("[main]")
-    assert !app.contains("[main wt]")
+    assert app.contains("main")
+    assert !app.contains("main wt")
     assert !app.contains("⌂")
     // The branch row still shows the full ref name and subject.
     assert app.contains("fix: lane colors stable per branch")

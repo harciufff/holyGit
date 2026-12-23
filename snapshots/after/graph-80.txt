@@ -1,9 +1,9 @@
-~ Uncommitted changes  M2 ?1
-●  [main]          a1b2c3d feat: merge lane/graph into main         harjeet  now
-○│                 b2c3d4e chore: wire refresh task                 harjeet  16m
-●│                 c3d4e5f feat: graph view renders lanes             agent  33m
-│● [lane/graph wt] d4e5f6a fix: lane colors stable per branch         agent  41m
-●  [lane/git wt]   e5f6a1b docs: initial commit                     harjeet   2h
+   ~ Uncommitted changes  M2 ?1
+●   main feat: merge lane/graph into main                  harjeet  now  a1b2c3d
+○╮ chore: wire refresh task                                harjeet  16m  b2c3d4e
+●│ feat: graph view renders lanes                            agent  33m  c3d4e5f
+├●  lane/graph wt fix: lane colors stable per branch         agent  41m  d4e5f6a
+●   lane/git wt docs: initial commit                       harjeet   2h  e5f6a1b
 
 
 
@@ -21,4 +21,4 @@
 
 
 
- holygit main ↑0 ↓0 M2 ?1                   ? help  Tab views  b labels  q quit
+ holygit main ↑0 ↓0 M2 ?1 1/5               ? help  Tab views  b labels  q quit

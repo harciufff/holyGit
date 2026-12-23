@@ -1,11 +1,7 @@
-/// Graph view: full-width commit list with lane glyphs, chips and aligned columns.
-///
-/// Linked (non-main) worktree branches carry an ASCII `wt` marker inside their chip:
-/// `[lane/graph wt]`. Merged branch labels are hidden by default unless checked out in a
-/// worktree; `s.show_merged_labels` (`b`) turns them back on. Graph lanes are unchanged.
+/// Graph view: compact DAG gutter, inline branch pills, aligned author/date/hash columns.
 namespace holygit.view_graph
 
-/// Compact relative age from two unix-second timestamps. Pure and testable.
+/// Compact relative age from two unix-second timestamps.
 pub fn relative_time(now: i64, ts: i64) -> str {
     let raw = now - ts
     let d: i64 = if raw < 0i64 { 0i64 } else { raw }
@@ -17,7 +13,34 @@ pub fn relative_time(now: i64, ts: i64) -> str {
     "${d / 31536000i64}y"
 }
 
-/// Newest commit timestamp in the state, used as the relative-age clock baseline so draw stays pure.
+priv fn zero2(n: i64) -> str {
+    if n < 10i64 { "0${n}" } else { "${n}" }
+}
+
+/// Relative under 7 days, UTC `YYYY-MM-DD HH:MM` after that.
+pub fn format_date(now: i64, ts: i64) -> str {
+    let d = now - ts
+    if d < 7i64 * 86400i64 {
+        return relative_time(now, ts)
+    }
+    let secs = if ts < 0i64 { 0i64 } else { ts }
+    let days = secs / 86400i64
+    let z = days + 719468i64
+    let era = if z >= 0i64 { z / 146097i64 } else { (z - 146096i64) / 146097i64 }
+    let doe = z - era * 146097i64
+    let yoe = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y0 = yoe + era * 400i64
+    let doy = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp = (5i64 * doy + 2i64) / 153i64
+    let day = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let month0 = mp + (if mp < 10i64 { 3i64 } else { -9i64 })
+    let year = y0 + (if month0 <= 2i64 { 1i64 } else { 0i64 })
+    let rem = secs % 86400i64
+    let hh = rem / 3600i64
+    let mm = (rem % 3600i64) / 60i64
+    "${year}-${zero2(month0)}-${zero2(day)} ${zero2(hh)}:${zero2(mm)}"
+}
+
 priv fn clock_baseline(s: holygit.AppState) -> i64 {
     let newest = 0i64
     let i = 0u64
@@ -28,7 +51,6 @@ priv fn clock_baseline(s: holygit.AppState) -> i64 {
     newest
 }
 
-/// Copy all commits (used when the active filter is empty).
 priv fn all_commits(s: holygit.AppState) -> Vec<holygit.Commit> {
     let out: Vec<holygit.Commit> = Vec.with_capacity(s.commits.len())
     let i = 0u64
@@ -53,8 +75,6 @@ pub fn filtered_rows(s: holygit.AppState) -> Vec<holygit.Commit> {
     holygit.filtered_commits(s)
 }
 
-/// Index of the linked (non-main) worktree that has `branch` checked out, if any.
-/// Its position in `s.worktrees` is used as the stable lane accent index.
 pub fn linked_worktree_index(s: holygit.AppState, branch: str) -> Option<u64> {
     let i = 0u64
     while i < s.worktrees.len() {
@@ -67,7 +87,6 @@ pub fn linked_worktree_index(s: holygit.AppState, branch: str) -> Option<u64> {
     Option.None
 }
 
-/// Branches checked out in any worktree (always labeled, never hidden as merged).
 priv fn live_branches(s: holygit.AppState) -> Vec<str> {
     let out: Vec<str> = Vec.new()
     let i = 0u64
@@ -81,8 +100,6 @@ priv fn live_branches(s: holygit.AppState) -> Vec<str> {
     out
 }
 
-/// Reference names that are dead under the current visibility rules: merged into main
-/// and not checked out in any worktree. Empty when merged labels are enabled.
 pub fn hidden_refs(s: holygit.AppState) -> Vec<str> {
     let out: Vec<str> = Vec.new()
     if s.show_merged_labels { return out }
@@ -95,7 +112,6 @@ pub fn hidden_refs(s: holygit.AppState) -> Vec<str> {
         }
     }
     if main_hash.len() == 0u64 { return out }
-
     let index = std.Map.new<str, u64>()
     for i in 0..s.commits.len() {
         index.put(s.commits[i].hash.clone(), i)
@@ -119,7 +135,6 @@ pub fn hidden_refs(s: holygit.AppState) -> Vec<str> {
             Option.None => {},
         }
     }
-
     let live = live_branches(s)
     for c in s.commits {
         if !reachable.contains_str(c.hash) { continue }
@@ -132,12 +147,9 @@ pub fn hidden_refs(s: holygit.AppState) -> Vec<str> {
     out
 }
 
-/// Dirty-state counts suffix for the pseudo-row, e.g. `S2 M5 ?3` (only nonzero shown).
 pub fn dirty_counts(w: holygit.WorktreeInfo) -> str {
     let out = "".clone()
-    if w.staged > 0u64 {
-        out.push("S${w.staged}")
-    }
+    if w.staged > 0u64 { out.push("S${w.staged}") }
     if w.unstaged > 0u64 {
         if out.len() > 0u64 { out.push(" ") }
         out.push("M${w.unstaged}")
@@ -153,7 +165,6 @@ pub fn dirty_counts(w: holygit.WorktreeInfo) -> str {
     out
 }
 
-/// Clip `s` to at most `max_bytes` cells, ending with an ellipsis when truncated.
 pub fn cells(s: str) -> u64 {
     let n = 0u64
     let i = 0u64
@@ -183,13 +194,45 @@ priv fn pad_spaces(mut v: tui.View<holygit.Msg>, n: u64) {
     }
 }
 
-priv fn chip_len(s: holygit.AppState, r: str) -> u64 {
-    // "[name]" or "[name wt]"
-    let base = r.len() + 2u64
-    match linked_worktree_index(s, r) {
-        Option.Some(_) => base + 3u64,
-        Option.None => base,
+/// Same stable branch color mapping as the worktree card titles.
+pub fn branch_color_index(branch: str) -> u64 {
+    let h: u64 = 0u64
+    for i in 0..branch.len() {
+        h = (h * 31u64 + branch.byte(i).to_u64()) % 6u64
     }
+    h
+}
+
+priv fn is_tag_ref(r: str) -> bool {
+    r.starts_with("tag:")
+}
+
+priv fn ref_label(s: holygit.AppState, r: str) -> str {
+    if is_tag_ref(r) { return r.clone() }
+    match linked_worktree_index(s, r) {
+        Option.Some(_) => "${r} wt".clone(),
+        Option.None => r.clone(),
+    }
+}
+
+/// Pill text includes one space of padding on each side so the background reads as a pill.
+priv fn pill_text(s: holygit.AppState, r: str) -> str {
+    " ${ref_label(s, r)} "
+}
+
+priv fn pill_width(s: holygit.AppState, r: str) -> u64 {
+    cells(pill_text(s, r))
+}
+
+/// Visible refs for one row after merged-label hiding.
+priv fn visible_refs(s: holygit.AppState, c: holygit.Commit, hidden: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for r in c.refs {
+        if hidden.contains(r) { continue }
+        if out.contains(r) { continue }
+        out.push(r.clone())
+    }
+    out
 }
 
 pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
@@ -211,80 +254,78 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
         },
         Option.None => {},
     }
-
     if rows.len() == 0u64 && !has_dirty { return }
     let layouts = holygit.graph.layout(rows)
 
     let total_h = v.height()
     let avail: u64 = if total_h > 1u16 { (total_h - 1u16).to_u64() } else { 0u64 }
     if avail == 0u64 { return }
-
-    let th = v.theme()
-    let fg = th.text.foreground
-    let hash_fg = th.faint.foreground
-    let dim = th.faint.foreground
-    let accent = th.accent.foreground
-    let warn = th.warn.foreground
-    let sel_bg = th.selected
-
-    let cols = v.width()
-    let now = clock_baseline(s)
-    let hidden = hidden_refs(s)
-
     let commit_avail: u64 = if has_dirty {
         if avail > 1u64 { avail - 1u64 } else { 0u64 }
-    } else {
-        avail
-    }
+    } else { avail }
+
     let top = s.graph_top
     let end = if top + commit_avail < rows.len() { top + commit_avail } else { rows.len() }
     if end <= top && !has_dirty { return }
 
-    // Fixed graph columns: hash | subject | author | age (label chips keep a fixed prefix too).
-    let max_lanes: u64 = 1u64
-    let max_chip: u64 = 0u64
-    let max_hash: u64 = 7u64
-    let max_author: u64 = 0u64
-    let max_age: u64 = 0u64
-    let first_author = if rows.len() > 0u64 { rows[0].author.clone() } else { "".clone() }
-    let same_author = true
-    let i = top
-    while i < end {
-        let c = rows[i]
-        let g = layouts[i]
-        let ln = if g.lanes == 0u64 { 1u64 } else { g.lanes }
-        if ln > max_lanes { max_lanes = ln }
-        if c.short.len() > max_hash { max_hash = c.short.len() }
-        if c.author.len() > max_author { max_author = c.author.len() }
-        if c.author != first_author { same_author = false }
-        let age = relative_time(now, c.time)
-        if age.len() > max_age { max_age = age.len() }
-        let cl = 0u64
-        for r in c.refs {
-            if hidden.contains(r) { continue }
-            let n = chip_len(s, r) + 1u64
-            cl += n
-        }
-        if cl > max_chip { max_chip = cl }
-        i += 1u64
-    }
-    if max_chip > 40u64 { max_chip = 40u64 }
-    if max_author > 12u64 { max_author = 12u64 }
-    let show_author = cols >= 80u16 && !same_author
-    let show_time = cols >= 60u16
-    let author_w: u64 = if show_author { max_author } else { 0u64 }
-    let age_w: u64 = if show_time { max_age } else { 0u64 }
+    let th = v.theme()
+    let fg = th.text.foreground
+    let dim = th.faint.foreground
+    let accent = th.accent.foreground
+    let warn = th.warn.foreground
+    let sel_bg = th.selected
+    let pill_fg = tui.Color.rgb(18u8, 20u8, 26u8)
+    let cols = v.width().to_u64()
+    let now = clock_baseline(s)
+    let hidden = hidden_refs(s)
 
-    let fixed_w = max_lanes + 1u64 + max_chip + max_hash + 1u64 +
-        (if show_author { author_w + 2u64 } else { 0u64 }) +
-        (if show_time { age_w + 2u64 } else { 0u64 })
-    let total_w = cols.to_u64()
-    let subj_w: u64 = if total_w > fixed_w { total_w - fixed_w } else { 4u64 }
+    // Gutter width: only as wide as active lanes need, capped at 12.
+    let max_lanes_raw = 1u64
+    for i in top..end {
+        if layouts[i].lanes > max_lanes_raw { max_lanes_raw = layouts[i].lanes }
+    }
+    let capped = max_lanes_raw > 12u64
+    let gutter_w = if capped { 12u64 } else { max_lanes_raw }
+
+    let head_hash = "".clone()
+    for c in s.commits {
+        let found = false
+        for r in c.refs {
+            if r == s.branch { found = true }
+        }
+        if found { head_hash = c.hash.clone(); break }
+    }
+
+    // Right-side column widths from visible rows.
+    let max_author = 0u64
+    let max_date = 0u64
+    let max_hash = 7u64
+    for i in top..end {
+        let c = rows[i]
+        if c.author.len() > max_author { max_author = c.author.len() }
+        let d = format_date(now, c.time)
+        if cells(d) > max_date { max_date = cells(d) }
+        if c.short.len() > max_hash { max_hash = c.short.len() }
+    }
+    let author_w = if max_author > 24u64 { 24u64 } else { max_author }
+    let show_author = cols >= 60u16 && author_w > 0u64
+    let show_date = cols >= 55u16
+    let date_w = if show_date { max_date } else { 0u64 }
+    let right_w = (if show_author { author_w + 2u64 } else { 0u64 }) +
+        (if show_date { date_w + 2u64 } else { 0u64 }) +
+        2u64 + max_hash
+    let left_total = if cols > gutter_w + 1u64 + right_w + 4u64 {
+        cols - gutter_w - 1u64 - right_w
+    } else { 8u64 }
 
     v.col_keyed("graph", width: .Fill, height: .Fill) { mut v =>
         if has_dirty {
             v.row_keyed("graph-dirty", width: .Fill, height: .fixed(1)) { mut v =>
-                v.text(dirty_text.clone(), foreground: warn, bold: true, dim: false)
+                v.rich { mut v =>
+                    v.span(repeat_spaces(gutter_w), tui.Style {})
+                    v.span(" ", tui.Style {})
+                    v.span(dirty_text, tui.Style { foreground: warn, bold: true })
+                }
             }
         }
 
@@ -293,21 +334,32 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
             let c = rows[i]
             let g = layouts[i]
             let selected = i == s.selected
-            let lane_count: u64 = if g.lanes == 0u64 { 1u64 } else { g.lanes }
             let bg: tui.Color = if selected { sel_bg } else { tui.Color {} }
+            let refs = visible_refs(s, c, hidden.clone())
+            let pill_w = 0u64
+            for r in refs { pill_w += pill_width(s, r) }
+            let subj_w = if left_total > pill_w + 1u64 { left_total - pill_w } else { 1u64 }
 
             v.row_keyed("graph-row-${i}", width: .Fill, height: .fixed(1), background: bg) { mut v =>
                 v.rich { mut v =>
-                    // Lane glyphs: commit bullet in its lane, rails for the rest.
+                    // Compact graph gutter with orthogonal elbows.
                     let col = 0u64
-                    while col < max_lanes {
-                        if col < lane_count {
-                            let lc = holygit.lane_color(col % 6u64)
-                            if col == g.lane {
-                                let bullet = if c.parents.len() > 1u64 { "○" } else { "●" }
-                                v.span(bullet, tui.Style { foreground: lc, bold: true })
+                    while col < gutter_w {
+                        if capped && col == gutter_w - 1u64 && g.lanes > 12u64 {
+                            v.span("…", tui.Style { foreground: dim, dim: true })
+                        } else if col < g.cells.len() {
+                            let cell = g.cells[col]
+                            let glyph = holygit.graph.glyph(cell.code)
+                            let lane_c = holygit.lane_color(cell.lane % 6u64)
+                            let is_dot = cell.code == holygit.graph.C_DOT || cell.code == holygit.graph.C_MERGE
+                            let is_head = is_dot && c.hash == head_hash
+                            if is_dot {
+                                v.span(glyph, tui.Style {
+                                    foreground: if is_head { accent } else { lane_c },
+                                    bold: true,
+                                })
                             } else {
-                                v.span("│", tui.Style { foreground: lc })
+                                v.span(glyph, tui.Style { foreground: lane_c })
                             }
                         } else {
                             v.span(" ", tui.Style {})
@@ -316,37 +368,27 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                     }
                     v.span(" ", tui.Style {})
 
-                    // Branch / remote chips.
-                    let chip_w = 0u64
-                    for r in c.refs {
-                        if hidden.contains(r) { continue }
-                        let wti = linked_worktree_index(s, r)
-                        let chip_color: tui.Color = match wti {
-                            Option.Some(idx) => holygit.lane_color(idx),
-                            Option.None => accent,
+                    // Inline pills immediately before subject; zero reserved label column.
+                    for r in refs {
+                        let pcolor: tui.Color = if is_tag_ref(r) {
+                            th.warn.foreground
+                        } else {
+                            holygit.lane_color(branch_color_index(r))
                         }
-                        let wmark = match wti {
-                            Option.Some(_) => " wt".clone(),
-                            Option.None => "".clone(),
-                        }
-                        let chip = "[${r}${wmark}]"
-                        if chip_w + chip.len() + 1u64 <= max_chip {
-                            v.span(chip, tui.Style { foreground: chip_color, bold: true })
-                            v.span(" ", tui.Style {})
-                            chip_w += chip.len() + 1u64
+                        let ptext = pill_text(s, r)
+                        if cells(ptext) <= left_total {
+                            v.span(ptext, tui.Style {
+                                foreground: pill_fg,
+                                background: pcolor,
+                                bold: true,
+                            })
                         }
                     }
-                    if chip_w < max_chip { pad_spaces(mut v, max_chip - chip_w) }
-
-                    // Dim hash, fixed width, then the subject clipped to a fixed column.
-                    let hash_text = clip_ellipsis(c.short, max_hash)
-                    v.span(hash_text, tui.Style { foreground: hash_fg, dim: true })
-                    if c.short.len() < max_hash { pad_spaces(mut v, max_hash - c.short.len()) }
-                    v.span(" ", tui.Style {})
 
                     let subject = clip_ellipsis(c.subject, subj_w)
                     v.span(subject, tui.Style { foreground: fg, bold: selected })
-                    if cells(subject) < subj_w { pad_spaces(mut v, subj_w - cells(subject)) }
+                    let subject_cells = cells(subject)
+                    if subject_cells < subj_w { pad_spaces(mut v, subj_w - subject_cells) }
 
                     if show_author {
                         v.span("  ", tui.Style {})
@@ -354,15 +396,29 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                         if cells(au) < author_w { pad_spaces(mut v, author_w - cells(au)) }
                         v.span(au, tui.Style { foreground: dim, dim: true })
                     }
-                    if show_time {
+                    if show_date {
                         v.span("  ", tui.Style {})
-                        let age = relative_time(now, c.time)
-                        if cells(age) < age_w { pad_spaces(mut v, age_w - cells(age)) }
-                        v.span(age, tui.Style { foreground: dim, dim: true })
+                        let dt = format_date(now, c.time)
+                        if cells(dt) < date_w { pad_spaces(mut v, date_w - cells(dt)) }
+                        v.span(dt, tui.Style { foreground: dim, dim: true })
                     }
+                    v.span("  ", tui.Style {})
+                    let hs = clip_ellipsis(c.short, max_hash)
+                    if cells(hs) < max_hash { pad_spaces(mut v, max_hash - cells(hs)) }
+                    v.span(hs, tui.Style { foreground: dim, dim: true })
                 }
             }
             i += 1u64
         }
     }
+}
+
+priv fn repeat_spaces(n: u64) -> str {
+    let out = "".clone()
+    let i = 0u64
+    while i < n {
+        out.push(" ")
+        i += 1u64
+    }
+    out
 }

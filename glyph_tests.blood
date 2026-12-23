@@ -11,6 +11,8 @@ priv fn is_allowed(cp: u32) -> bool {
     cp == 0x256Fu32 || // ╯
     cp == 0x251Cu32 || // ├
     cp == 0x2524u32 || // ┤
+    cp == 0x252Cu32 || // ┬
+    cp == 0x2534u32 || // ┴
     cp == 0x25CFu32 || // ●
     cp == 0x25CBu32 || // ○
     cp == 0x2191u32 || // ↑
@@ -66,28 +68,25 @@ test "linked worktree marker is ASCII wt" {
     s.worktrees = holygit.fixture_worktrees()
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app.contains("[lane/graph wt]")
+    assert app.contains("lane/graph wt")
     assert !app.contains("⌂")
     assert !app.contains("�")
 }
 
-test "author column hides when all visible commits share one author" {
+test "full author name is never truncated below 18 chars" {
     let s = holygit.AppState.new("/tmp/holygit-fixture")
     s.repo_name = "holygit".clone()
     s.branch = "main".clone()
     s.commits = holygit.fixture_commits()
     for i in 0..s.commits.len() {
         let c = s.commits[i]
-        c.author = "harjeet".clone()
+        c.author = "Bloodline Alpha Agent".clone()
         s.commits[i] = c
     }
     s.show_merged_labels = true
-    let app = tui.TestApp.new<holygit.Msg>(100u16, 24u16)
+    let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app.contains("feat: merge lane/graph into main")
-    assert !app.contains("harjeet")
-    // Subject still reaches the fixed age column.
-    assert app.contains("now")
+    assert app.contains("Bloodline Alpha Agent")
 }
 
 test "merged labels toggle with b" {
@@ -97,10 +96,10 @@ test "merged labels toggle with b" {
     s.commits = holygit.fixture_commits()
     let app0 = tui.TestApp.new<holygit.Msg>(100u16, 24u16)
     app0.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert !app0.contains("[lane/graph]")
+    assert !app0.contains("main lane/graph")
     s.show_merged_labels = true
     let app1 = tui.TestApp.new<holygit.Msg>(100u16, 24u16)
     app1.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app1.contains("[lane/graph]")
-    assert app1.contains("[lane/git]")
+    assert app1.contains("lane/graph")
+    assert app1.contains("lane/git")
 }

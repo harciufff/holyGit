@@ -234,6 +234,42 @@ priv fn is_empty_repo_error(err: str) -> bool {
     false
 }
 
+/// Load one page of commits: `git log --all --topo-order --skip --max-count`.
+pub fn load_commits_page(repo: str, skip: u64, limit: u64) -> Result<Vec<holygit.Commit>, str> needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "log".clone(),
+        "--all".clone(),
+        "--topo-order".clone(),
+        "--format=${log_format()}",
+        "--no-color".clone(),
+        "--skip=${skip}",
+        "--max-count=${limit}",
+    ]
+    match run_git(repo, args) {
+        Result.Ok { value } => Result.Ok { value: parse_log(value) },
+        Result.Err { error } => {
+            if is_empty_repo_error(error) || std.text.trim(error).len() == 0 {
+                Result.Ok { value: Vec.new() }
+            } else {
+                Result.Err { error: error.clone() }
+            }
+        },
+    }
+}
+
+/// Total number of commits reachable via `git rev-list --all --count`.
+pub fn count_commits(repo: str) -> u64 needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "rev-list".clone(),
+        "--all".clone(),
+        "--count".clone(),
+    ]
+    match run_git(repo, args) {
+        Result.Ok { value } => std.num.parse_u64(std.text.trim(value)) ?? 0u64,
+        Result.Err { .. } => 0u64,
+    }
+}
+
 /// Load and parse `git log --all --topo-order` for `repo`.
 pub fn load_commits(repo: str) -> Result<Vec<holygit.Commit>, str> needs { std.sys.Process } {
     let args: Vec<str> = [

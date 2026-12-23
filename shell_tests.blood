@@ -499,3 +499,55 @@ test "shell worktrees L toggles lock via git and reports error on bad repo" {
         assert s.status.len() > 0u64
     }
 }
+
+test "2000 commit graph scrolls to bottom and back across page boundaries" {
+    let s = mk_state()
+    let big: Vec<holygit.Commit> = Vec.with_capacity(2000u64)
+    for i in 0..2000u64 {
+        let hash = "h${i}".clone()
+        let parent: Vec<str> = if i + 1u64 < 2000u64 { ["h${i + 1u64}".clone()].clone() } else { Vec.new() }
+        big.push(holygit.Commit {
+            hash: hash.clone(),
+            short: hash.clone(),
+            parents: parent,
+            refs: Vec.new(),
+            author: "agent".clone(),
+            time: 1766500000i64 - i.to_i64() * 60i64,
+            subject: "commit-${i}".clone(),
+        })
+    }
+    s.commits = move big
+    s.commit_total = 2000u64
+    s.page_rows = 20u64
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert on_key(mut s, key('G')) == tui.Action.Redraw
+        assert s.selected == 1999u64
+        assert s.graph_top > 0u64
+        let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("commit-1999")
+        assert app.contains("2000/2000")
+        // Scroll up across page boundaries: selection stays visible, viewport follows.
+        assert on_key(mut s, ctrl('u')) == tui.Action.Redraw
+        assert on_key(mut s, ctrl('u')) == tui.Action.Redraw
+        assert on_key(mut s, ctrl('u')) == tui.Action.Redraw
+        assert s.selected < 1999u64
+        let app2 = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
+        app2.draw { mut v => draw(s, mut v) }
+        assert app2.contains("commit-${s.selected}")
+        assert !app2.contains("commit-1999")
+        // g returns to top and j scroll-down keeps selection in viewport.
+        assert on_key(mut s, key('g')) == tui.Action.Redraw
+        assert s.selected == 0u64 && s.graph_top == 0u64
+        let guard = 0u64
+        while guard < 30u64 {
+            let _ = on_key(mut s, key('j'))
+            guard += 1u64
+        }
+        assert s.selected == 30u64
+        assert s.graph_top > 0u64
+        let app3 = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
+        app3.draw { mut v => draw(s, mut v) }
+        assert app3.contains("commit-30")
+    }
+}

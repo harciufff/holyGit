@@ -187,6 +187,8 @@ pub struct AppState {
     pub dirty_selected: bool = false,
     /// Whether merged branch labels are shown on the graph (`b` toggles).
     pub show_merged_labels: bool = false,
+    /// Total commits in the repo (for paging and the position indicator).
+    pub commit_total: u64 = 0,
 }
 
 pub fn AppState.new(repo: str) -> AppState {
