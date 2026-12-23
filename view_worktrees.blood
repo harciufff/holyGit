@@ -1,12 +1,157 @@
-/// Worktrees view (Lane D, `lane/worktrees`). STUB, owned by lane/worktrees.
+/// Worktrees view (Lane D, `lane/worktrees`).
 namespace bloodline.view_worktrees
 
+/// Stable lane palette index derived from a branch name (pure, no allocation).
+priv fn lane_index(branch: str) -> u64 {
+    let h: u64 = 0u64
+    let n: u64 = branch.len()
+    for i in 0..n {
+        h = (h * 31u64 + branch.byte(i).to_u64()) % 6u64
+    }
+    h
+}
+
+/// Human relative time from `now_secs` to commit timestamp `ts`.
+pub fn relative_time(now_secs: i64, ts: i64) -> str {
+    let d: i64 = now_secs - ts
+    if d < 0i64 { return "now".clone() }
+    if d < 60i64 { return "${d}s ago" }
+    if d < 3600i64 { return "${d / 60i64}m ago" }
+    if d < 86400i64 { return "${d / 3600i64}h ago" }
+    if d < 2592000i64 { return "${d / 86400i64}d ago" }
+    if d < 31536000i64 { return "${d / 2592000i64}mo ago" }
+    "${d / 31536000i64}y ago"
+}
+
+/// Compact dirty-state summary, e.g. `● 1 staged  ~ 2 unstaged  ? 1 untracked`.
+priv fn dirty_summary(w: bloodline.WorktreeInfo) -> str {
+    let out: str = "".clone()
+    if w.staged > 0u64 {
+        out.push("● ${w.staged} staged")
+    }
+    if w.unstaged > 0u64 {
+        if out.len() > 0u64 { out.push("  ") }
+        out.push("~ ${w.unstaged} unstaged")
+    }
+    if w.untracked > 0u64 {
+        if out.len() > 0u64 { out.push("  ") }
+        out.push("? ${w.untracked} untracked")
+    }
+    out
+}
+
+/// Indices of worktrees in display order: main worktree first, then most recently active.
+priv fn sorted_indices(wts: Vec<bloodline.WorktreeInfo>) -> Vec<u64> {
+    let idx: Vec<u64> = Vec.with_capacity(wts.len())
+    for i in 0..wts.len() {
+        idx.push(i)
+    }
+    idx.sort_by { a, b =>
+        let wa = wts[a]
+        let wb = wts[b]
+        if wa.is_main != wb.is_main {
+            if wa.is_main { return Ordering.Less }
+            return Ordering.Greater
+        }
+        if wa.last_time > wb.last_time { return Ordering.Less }
+        if wa.last_time < wb.last_time { return Ordering.Greater }
+        Ordering.Equal
+    }
+    idx
+}
+
 pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
-    let _ = s
-    v.text("worktrees view stub")
+    let th = v.theme()
+    let cols: u16 = v.width()
+    let show_path: bool = cols >= 80u16
+    let show_time: bool = cols >= 56u16
+    let now_secs: i64 = (v.now() / 1_000_000_000u64).to_i64()
+
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 1, padding: .x(1)) { v =>
+        v.row_keyed("header", width: .Fill, gap: 2) { v =>
+            v.text("Worktrees", foreground: th.title.foreground, attributes: th.title.attributes, bold: true)
+            v.text("Enter jump to graph · Esc clear", foreground: th.quiet.foreground, attributes: th.quiet.attributes)
+        }
+
+        if s.worktrees.len() == 0u64 {
+            v.text("No worktrees", foreground: th.quiet.foreground, dim: true)
+        } else {
+            let order: Vec<u64> = sorted_indices(s.worktrees)
+            v.scroll("wt_list", width: .Fill, height: .Fill, gap: 1) { v =>
+                for rank in 0..order.len() {
+                    let i: u64 = order[rank]
+                    let sel: bool = i == s.wt_selected
+                    let w = s.worktrees[i]
+                    let branch: str = if w.detached { "(detached)" } else { w.branch.clone() }
+                    let lc: tui.Color = bloodline.lane_color(lane_index(branch))
+                    let dirty: str = dirty_summary(w)
+                    let rel: str = relative_time(now_secs, w.last_time)
+                    let bg: tui.Color = if sel { th.selected } else { th.raised }
+                    let bc: tui.Color = if sel { th.accent.foreground } else { th.border }
+
+                    v.indexed(i) { v =>
+                        tui.kit.card(mut v, "card",
+                            width: .Fill,
+                            background: bg,
+                            border: .Rounded,
+                            border_color: bc,
+                            padding: .x(1),
+                            selected: sel) { v =>
+                            v.row_keyed("head", width: .Fill, gap: 1) { v =>
+                                if sel {
+                                    v.text("▌", foreground: th.accent.foreground, bold: true)
+                                }
+                                v.text(branch, foreground: lc, bold: true)
+                                if w.is_main {
+                                    v.badge("main", tui.Style {
+                                        foreground: th.base,
+                                        background: th.accent.foreground,
+                                        bold: true,
+                                    })
+                                }
+                                v.spacer(.Fill, .fixed(1))
+                                if w.ahead > 0u64 || w.behind > 0u64 {
+                                    v.rich { v =>
+                                        if w.ahead > 0u64 {
+                                            v.span("↑${w.ahead}", tui.Style { foreground: th.ok.foreground, bold: true })
+                                        }
+                                        if w.ahead > 0u64 && w.behind > 0u64 {
+                                            v.span(" ", tui.Style { foreground: th.quiet.foreground })
+                                        }
+                                        if w.behind > 0u64 {
+                                            v.span("↓${w.behind}", tui.Style { foreground: th.warn.foreground, bold: true })
+                                        }
+                                    }
+                                }
+                                if dirty.len() > 0u64 {
+                                    v.text(dirty, foreground: th.warn.foreground)
+                                }
+                            }
+
+                            if show_path || show_time {
+                                v.row_keyed("meta", width: .Fill, gap: 1) { v =>
+                                    if show_path {
+                                        v.text(w.path, foreground: th.quiet.foreground, dim: true)
+                                    }
+                                    v.spacer(.Fill, .fixed(1))
+                                    if show_time {
+                                        v.text(rel, foreground: th.quiet.foreground, dim: true)
+                                    }
+                                }
+                            }
+
+                            v.text(w.last_subject, foreground: th.text.foreground,
+                                attributes: th.text.attributes, bold: sel)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Whether two worktrees have dirty files overlapping (conflict warning).
+/// Cut from MVP: WorktreeInfo carries only counts, not changed paths, so conservatively false.
 pub fn has_conflict(a: bloodline.WorktreeInfo, b: bloodline.WorktreeInfo) -> bool {
     let _ = a
     let _ = b
