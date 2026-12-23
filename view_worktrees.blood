@@ -1,0 +1,14 @@
+/// Worktrees view (Lane D, `lane/worktrees`). STUB, owned by lane/worktrees.
+namespace bloodline.view_worktrees
+
+pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let _ = s
+    v.text("worktrees view stub")
+}
+
+/// Whether two worktrees have dirty files overlapping (conflict warning).
+pub fn has_conflict(a: bloodline.WorktreeInfo, b: bloodline.WorktreeInfo) -> bool {
+    let _ = a
+    let _ = b
+    false
+}

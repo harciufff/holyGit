@@ -1,0 +1,47 @@
+/// Mock fixtures so UI lanes never block on the git lane. Coordinator-owned.
+namespace bloodline
+
+priv fn mk(hash: str, move parents: Vec<str>, move refs: Vec<str>, author: str, time: i64, subject: str) -> Commit {
+    let short = hash[0..7].clone()
+    Commit { hash: hash.clone(), short, parents, refs, author: author.clone(), time, subject: subject.clone() }
+}
+
+pub fn fixture_commits() -> Vec<Commit> {
+    let out: Vec<Commit> = Vec.new()
+    out.push(mk("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", ["b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3"],
+        ["main", "origin/main"], "harjeet", 1766500000, "feat: merge lane/graph into main"))
+    out.push(mk("b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3", ["c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5"],
+        [], "harjeet", 1766499000, "chore: wire refresh task"))
+    out.push(mk("c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", ["e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6"],
+        [], "agent", 1766498000, "feat: graph view renders lanes"))
+    out.push(mk("d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5", ["e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6"],
+        ["lane/graph"], "agent", 1766497500, "fix: lane colors stable per branch"))
+    out.push(mk("e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6", [],
+        ["lane/git"], "harjeet", 1766490000, "docs: initial commit"))
+    out
+}
+
+pub fn fixture_worktrees() -> Vec<WorktreeInfo> {
+    let out: Vec<WorktreeInfo> = Vec.new()
+    out.push(WorktreeInfo {
+        branch: "main".clone(), path: "/tmp/bloodline-fixture".clone(), is_main: true,
+        ahead: 1, behind: 0, staged: 0, unstaged: 2, untracked: 1,
+        last_subject: "feat: merge lane/graph into main".clone(), last_time: 1766500000, detached: false,
+    })
+    out.push(WorktreeInfo {
+        branch: "lane/graph".clone(), path: "/tmp/bloodline-fixture-lanes/graph".clone(), is_main: false,
+        ahead: 3, behind: 1, staged: 1, unstaged: 0, untracked: 0,
+        last_subject: "fix: lane colors stable per branch".clone(), last_time: 1766497500, detached: false,
+    })
+    out.push(WorktreeInfo {
+        branch: "lane/git".clone(), path: "/tmp/bloodline-fixture-lanes/git".clone(), is_main: false,
+        ahead: 0, behind: 2, staged: 0, unstaged: 0, untracked: 0,
+        last_subject: "docs: initial commit".clone(), last_time: 1766490000, detached: false,
+    })
+    out
+}
+
+/// Mock repo info matching the fixtures.
+pub fn fixture_repo_info() -> RepoInfo {
+    RepoInfo { branch: "main".clone(), ahead: 1, behind: 0 }
+}

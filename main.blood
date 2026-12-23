@@ -1,0 +1,30 @@
+/// Coordinator-owned wiring for Bloodline.
+namespace bloodline
+
+fn update(mut s: AppState, msg: Msg) -> tui.Action {
+    match msg {
+        .Refresh => {
+            bloodline.shell.refresh(mut s)
+            .Redraw
+        },
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+        let config = tui.RunConfig { title: "bloodline" }
+        let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<Msg>(16)
+        defer std.sync.Channel.release(inbox)
+        let state = AppState.new(repo_path())
+        let status = tui.run(
+            mut rt, mut state, config, wake, inbox,
+            { mut s, mut v => shell.draw(s, mut v) },
+            { mut s, move msg => update(mut s, msg) },
+            { mut s, ev, _ => shell.on_key(mut s, ev) },
+        )
+        if status == 0 { 0 } else { 1 }
+    }
+}

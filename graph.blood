@@ -1,0 +1,18 @@
+/// Lane layout algorithm (Lane B, `lane/graph`). Pure, heavily tested. STUB.
+namespace bloodline.graph
+
+@derive(Copy, Eq, Show)
+pub struct GraphRow {
+    pub lane: u64,
+    pub lanes: u64,
+}
+
+/// Compute one row per commit, in the order given.
+pub fn layout(commits: Vec<bloodline.Commit>) -> Vec<GraphRow> {
+    let out: Vec<GraphRow> = Vec.with_capacity(commits.len())
+    for c in commits {
+        let _ = c
+        out.push(GraphRow { lane: 0, lanes: 1 })
+    }
+    out
+}

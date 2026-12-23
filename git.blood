@@ -1,0 +1,45 @@
+/// Git lane (Lane A, `lane/git`): subprocess capture + pure parsers. STUB, owned by lane/git.
+namespace bloodline.git
+
+/// Run `git` in `repo` with `args`; returns stdout, or an error string.
+pub fn run_git(repo: str, args: Vec<str>) -> Result<str, str> {
+    let _ = repo
+    let _ = args
+    Result.Err { error: "git lane not implemented".clone() }
+}
+
+pub fn load_commits(repo: str) -> Result<Vec<bloodline.Commit>, str> {
+    let _ = repo
+    Result.Ok { value: Vec.new() }
+}
+
+pub fn load_worktrees(repo: str) -> Result<Vec<bloodline.WorktreeInfo>, str> {
+    let _ = repo
+    Result.Ok { value: Vec.new() }
+}
+
+pub fn load_repo_info(repo: str) -> Result<bloodline.RepoInfo, str> {
+    let _ = repo
+    Result.Ok { value: bloodline.RepoInfo { branch: "".clone(), ahead: 0, behind: 0 } }
+}
+
+pub fn load_diff(repo: str, hash: str) -> Result<bloodline.DiffData, str> {
+    let _ = repo
+    let _ = hash
+    Result.Ok { value: bloodline.DiffData { lines: Vec.new(), truncated: false } }
+}
+
+/// Parse `git log` output produced by `LOG_FORMAT`.
+pub fn parse_log(text: str) -> Vec<bloodline.Commit> {
+    let _ = text
+    Vec.new()
+}
+
+/// Parse `git worktree list --porcelain` output.
+pub fn parse_worktrees(text: str) -> Vec<bloodline.WorktreeInfo> {
+    let _ = text
+    Vec.new()
+}
+
+/// `git log` custom format used by `load_commits`.
+pub fn log_format() -> str { "%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e" }

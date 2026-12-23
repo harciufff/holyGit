@@ -1,0 +1,21 @@
+/// Shell lane (Lane C, `lane/shell`): runtime, theme, status bar, keys, overlays, refresh. STUB.
+namespace bloodline.shell
+
+pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let _ = s
+    v.text("bloodline")
+}
+
+pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+    let _ = ev
+    if tui.matches_chord(tui.chord('q', 0), ev) {
+        s.quit = true
+        return .Quit
+    }
+    .None
+}
+
+/// Reload repo data (commits, worktrees, repo info) into the state; never crashes.
+pub fn refresh(mut s: bloodline.AppState) {
+    let _ = s
+}

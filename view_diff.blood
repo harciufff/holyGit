@@ -1,0 +1,26 @@
+/// Diff + safety lane (Lane E, `lane/diff`). STUB, owned by lane/diff.
+namespace bloodline.view_diff
+
+pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let _ = s
+    v.text("diff view stub")
+}
+
+/// The exact command string shown in the revert confirmation modal.
+pub fn revert_command(hash: str) -> str {
+    let c = "git revert --no-edit ".clone(); c.push(hash); c
+}
+
+/// Run `git revert --no-edit <hash>` in `repo`. Returns a status message.
+pub fn perform_revert(repo: str, hash: str) -> Result<str, str> {
+    let _ = repo
+    let _ = hash
+    Result.Err { error: "diff lane not implemented".clone() }
+}
+
+/// Undo Bloodline's own last revert by reverting the revert commit it produced.
+pub fn perform_undo(repo: str, hash: str) -> Result<str, str> {
+    let _ = repo
+    let _ = hash
+    Result.Err { error: "diff lane not implemented".clone() }
+}

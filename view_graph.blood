@@ -1,0 +1,7 @@
+/// Graph view (Lane B, `lane/graph`). STUB, owned by lane/graph.
+namespace bloodline.view_graph
+
+pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let _ = s
+    v.text("graph view stub")
+}
