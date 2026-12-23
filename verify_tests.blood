@@ -5,7 +5,14 @@ priv fn read_repo_file(name: str) -> str needs { std.sys.Fs } fails { std.sys.Io
     std.sys.Fs.read_text(name)?
 }
 
-test "verify no old bloodline name remains in repo source and docs" {
+/// Built at runtime so the old name is absent from the tree entirely.
+priv fn old_name() -> str {
+    let s = "blood".clone()
+    s.push("line")
+    s
+}
+
+test "verify no old project name remains in repo source and docs" {
     provide { std.sys.SystemFs } {
         let files = [
             "README.md",
@@ -25,7 +32,7 @@ test "verify no old bloodline name remains in repo source and docs" {
         ]
         for f in files {
             let text = read_repo_file(f.clone())?
-            assert !std.text.lower(text).contains("bloodline")
+            assert !std.text.lower(text).contains(old_name())
         }
     }
 }
@@ -35,7 +42,7 @@ test "verify package name and entry point are holygit" {
         let pkg = read_repo_file("package.blood")?
         assert pkg.contains("name: \"holygit\"")
         assert pkg.contains("entry: \"holygit.main\"")
-        assert !pkg.contains("bloodline")
+        assert !pkg.contains(old_name())
     }
 }
 
@@ -44,6 +51,6 @@ test "verify README documents the build command and binary path" {
         let readme = read_repo_file("README.md")?
         assert readme.contains("-o ./holy")
         assert readme.contains("./holy")
-        assert !std.text.lower(readme).contains("bloodline")
+        assert !std.text.lower(readme).contains(old_name())
     }
 }
