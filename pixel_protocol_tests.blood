@@ -1,0 +1,28 @@
+namespace holygit.pixel_protocol_tests
+
+test "protocol chunking and control keys" {
+    let data: Vec<u8> = Vec.new()
+    for i in 0..5000u64 { data.push((i % 251u64).to_u8()) }
+    let seqs = holygit.pixel_protocol.transmit_place_sequences(100u64, 200u64, 10u64, 6u64, 31u64, 1u64, data)
+    assert seqs.len() >= 2u64
+    assert seqs[0].contains("a=T,f=32,s=100,v=200,i=31,p=1,c=10,r=6,C=1,z=-1,q=2,m=1;")
+    assert seqs[0].contains("\x1b\\")
+    let last = seqs[seqs.len() - 1u64]
+    assert last.contains("m=0;")
+    assert seqs[0].len() < 4200u64
+    assert seqs[1].contains("\x1b_Gm=1;") || seqs.len() == 2u64
+}
+
+test "protocol delete place sync recorded strings" {
+    assert holygit.pixel_protocol.delete_sequence(31u64, 1u64) == "\x1b_Ga=d,d=I,i=31,p=1\x1b\\"
+    assert holygit.pixel_protocol.begin_sync() == "\x1b[?2026h"
+    assert holygit.pixel_protocol.end_sync() == "\x1b[?2026l"
+    assert holygit.pixel_protocol.place_sequence(31u64, 1u64, 12u64, 8u64).contains("a=p,i=31,p=1,c=12,r=8,C=1,z=-1,q=2")
+    assert holygit.pixel_protocol.move_cursor(1u64, 1u64) == "\x1b[1;1H"
+}
+
+test "protocol base64 reference vectors" {
+    let b: Vec<u8> = Vec.new()
+    b.push(102u8); b.push(111u8); b.push(111u8)
+    assert holygit.pixel_protocol.base64(b, 3u64) == "Zm9v"
+}
