@@ -235,6 +235,25 @@ priv fn visible_refs(s: holygit.AppState, c: holygit.Commit, hidden: Vec<str>) -
     out
 }
 
+priv fn code_right(code: u8) -> bool {
+    code == holygit.graph.C_HORIZ || code == holygit.graph.C_TL ||
+    code == holygit.graph.C_BL || code == holygit.graph.C_TEE_R ||
+    code == holygit.graph.C_TEE_DOWN || code == holygit.graph.C_TEE_UP ||
+    code == holygit.graph.C_CROSS
+}
+
+priv fn code_left(code: u8) -> bool {
+    code == holygit.graph.C_HORIZ || code == holygit.graph.C_TR ||
+    code == holygit.graph.C_BR || code == holygit.graph.C_TEE_L ||
+    code == holygit.graph.C_TEE_DOWN || code == holygit.graph.C_TEE_UP ||
+    code == holygit.graph.C_CROSS
+}
+
+priv fn code_each_side(code: u8) -> bool {
+    code == holygit.graph.C_HORIZ || code == holygit.graph.C_TEE_DOWN ||
+    code == holygit.graph.C_TEE_UP || code == holygit.graph.C_CROSS
+}
+
 pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let rows = filtered_rows(s)
     let dirty_wt: Option<holygit.WorktreeInfo> = holygit.view_dirty.dirty_worktree(s)
@@ -279,13 +298,14 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let now = clock_baseline(s)
     let hidden = hidden_refs(s)
 
-    // Gutter width: only as wide as active lanes need, capped at 12.
+    // 2-column lane pitch: lane N lives at column 2N, connectors at 2N+1.
     let max_lanes_raw = 1u64
     for i in top..end {
         if layouts[i].lanes > max_lanes_raw { max_lanes_raw = layouts[i].lanes }
     }
     let capped = max_lanes_raw > 12u64
-    let gutter_w = if capped { 12u64 } else { max_lanes_raw }
+    let gutter_lanes = if capped { 12u64 } else { max_lanes_raw }
+    let gutter_w = gutter_lanes * 2u64 - 1u64
 
     let head_hash = "".clone()
     for c in s.commits {
@@ -342,27 +362,43 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
 
             v.row_keyed("graph-row-${i}", width: .Fill, height: .fixed(1), background: bg) { mut v =>
                 v.rich { mut v =>
-                    // Compact graph gutter with orthogonal elbows.
+                    // Wide 2-column graph gutter with bold curves and junctions.
                     let col = 0u64
                     while col < gutter_w {
-                        if capped && col == gutter_w - 1u64 && g.lanes > 12u64 {
-                            v.span("…", tui.Style { foreground: dim, dim: true })
-                        } else if col < g.cells.len() {
-                            let cell = g.cells[col]
-                            let glyph = holygit.graph.glyph(cell.code)
-                            let lane_c = holygit.lane_color(cell.lane % 6u64)
-                            let is_dot = cell.code == holygit.graph.C_DOT || cell.code == holygit.graph.C_MERGE
-                            let is_head = is_dot && c.hash == head_hash
-                            if is_dot {
-                                v.span(glyph, tui.Style {
-                                    foreground: if is_head { accent } else { lane_c },
-                                    bold: true,
-                                })
+                        if (col & 1u64) == 0u64 {
+                            let lane = col / 2u64
+                            if capped && lane == gutter_lanes - 1u64 && g.lanes > 12u64 {
+                                v.span("…", tui.Style { foreground: dim, dim: true })
+                            } else if lane < g.cells.len() {
+                                let cell = g.cells[lane]
+                                let glyph = holygit.graph.glyph(cell.code)
+                                let lane_c = holygit.lane_color(cell.lane % 6u64)
+                                let is_dot = cell.code == holygit.graph.C_DOT || cell.code == holygit.graph.C_MERGE
+                                let is_head = is_dot && c.hash == head_hash
+                                if is_dot {
+                                    v.span(glyph, tui.Style {
+                                        foreground: if is_head { accent } else { lane_c },
+                                        bold: true,
+                                    })
+                                } else {
+                                    v.span(glyph, tui.Style { foreground: lane_c, bold: true })
+                                }
                             } else {
-                                v.span(glyph, tui.Style { foreground: lane_c })
+                                v.span(" ", tui.Style {})
                             }
                         } else {
-                            v.span(" ", tui.Style {})
+                            let left_lane = (col - 1u64) / 2u64
+                            let right_lane = left_lane + 1u64
+                            let lr = left_lane < g.cells.len() && code_right(g.cells[left_lane].code)
+                            let rl = right_lane < g.cells.len() && code_left(g.cells[right_lane].code)
+                            if lr || rl {
+                                let lane_id = if lr { g.cells[left_lane].lane } else { g.cells[right_lane].lane }
+                                let lc = holygit.lane_color(lane_id % 6u64)
+                                let gch = if left_lane < g.cells.len() && code_each_side(g.cells[left_lane].code) { "─" } else { "─" }
+                                v.span(gch, tui.Style { foreground: lc, bold: true })
+                            } else {
+                                v.span(" ", tui.Style {})
+                            }
                         }
                         col += 1u64
                     }
@@ -373,7 +409,7 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                         let pcolor: tui.Color = if is_tag_ref(r) {
                             th.warn.foreground
                         } else {
-                            holygit.lane_color(branch_color_index(r))
+                            holygit.lane_color(g.lane % 6u64)
                         }
                         let ptext = pill_text(s, r)
                         if cells(ptext) <= left_total {
