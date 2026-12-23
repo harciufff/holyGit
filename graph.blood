@@ -1,4 +1,4 @@
-/// Lane layout algorithm (Lane B, `lane/graph`). Pure, heavily tested. STUB.
+/// Lane layout algorithm (Lane B, `lane/graph`). Pure, heavily tested.
 namespace bloodline.graph
 
 @derive(Copy, Eq, Show)
@@ -7,12 +7,80 @@ pub struct GraphRow {
     pub lanes: u64,
 }
 
-/// Compute one row per commit, in the order given.
+/// Index of the first active column expecting `hash`, or -1 when no column expects it.
+priv fn expected_col(active: Vec<str>, hash: str) -> i64 {
+    let i = 0u64
+    while i < active.len() {
+        if active[i] == hash { return i.to_i64() }
+        i += 1
+    }
+    -1i64
+}
+
+/// Index of the first free (empty) column, or -1 when every column is occupied.
+priv fn free_col(active: Vec<str>) -> i64 {
+    let i = 0u64
+    while i < active.len() {
+        if active[i].len() == 0 { return i.to_i64() }
+        i += 1
+    }
+    -1i64
+}
+
+/// Compute one row per commit, in the order given (newest first).
+///
+/// Each active column remembers the commit hash it expects next. A commit takes the
+/// column expecting its hash, or a free/new column when it is a tip or an orphan root.
+/// Its first parent continues in that column; extra parents (merges) open new columns;
+/// columns whose expected commit was consumed and has no continuation become free.
 pub fn layout(commits: Vec<bloodline.Commit>) -> Vec<GraphRow> {
     let out: Vec<GraphRow> = Vec.with_capacity(commits.len())
+    let active: Vec<str> = Vec.with_capacity(8u64)
     for c in commits {
-        let _ = c
-        out.push(GraphRow { lane: 0, lanes: 1 })
+        let known = expected_col(active, c.hash)
+        let lane: u64 = if known >= 0 {
+            known.to_u64()
+        } else {
+            let f = free_col(active)
+            if f >= 0 {
+                f.to_u64()
+            } else {
+                let at = active.len()
+                active.push("".clone())
+                at
+            }
+        }
+        // Consume this commit's expectation: the column is free until a parent claims it.
+        active[lane] = "".clone()
+
+        let pi = 0u64
+        while pi < c.parents.len() {
+            let p = c.parents[pi]
+            if expected_col(active, p) < 0 {
+                if pi == 0 {
+                    // First parent continues straight down the commit's own lane.
+                    active[lane] = p.clone()
+                } else {
+                    // Extra parent (merge): fork into a free column or a brand-new one.
+                    let f = free_col(active)
+                    if f >= 0 {
+                        active[f.to_u64()] = p.clone()
+                    } else {
+                        active.push(p.clone())
+                    }
+                }
+            }
+            pi += 1
+        }
+
+        // Drop trailing empty columns so lanes tracks the highest live column.
+        while active.len() > 0 && active[active.len() - 1u64].len() == 0 {
+            let _ = active.try_pop()
+        }
+        let live = active.len()
+        let own = lane + 1u64
+        let lanes: u64 = if live > own { live } else { own }
+        out.push(GraphRow { lane, lanes })
     }
     out
 }
