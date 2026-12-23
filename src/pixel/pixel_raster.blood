@@ -256,6 +256,97 @@ pub fn connector_offset_px(lane: u64, node_lane: u64, cell_h: u64) -> f64 {
 
 pub fn halo_bg() -> (u8, u8, u8) { (21u8, 25u8, 30u8) }
 
+@derive(Copy)
+pub struct Pt { pub x: f64, pub y: f64 }
+
+fn dist2(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    let dx = ax - bx
+    let dy = ay - by
+    dx * dx + dy * dy
+}
+
+priv fn near_dot(px: f64, py: f64, dots: Vec<Pt>, dot_excl: f64) -> bool {
+    for d in dots {
+        if dist2(px, py, d.x, d.y) <= dot_excl * dot_excl { return true }
+    }
+    false
+}
+
+priv fn circle_erase_excl(mut buf: Vec<u8>, w: u64, h: u64, cx: f64, cy: f64, r: f64, rails: Vec<f64>, rail_excl: f64, dots: Vec<Pt>, dot_excl: f64) {
+    if r <= 0.0 { return }
+    let x0 = (cx - r).floor().to_i64()
+    let x1 = (cx + r).ceil().to_i64()
+    let y0 = (cy - r).floor().to_i64()
+    let y1 = (cy + r).ceil().to_i64()
+    let r2 = r * r
+    let mut_y = y0
+    while mut_y <= y1 {
+        let mut_x = x0
+        while mut_x <= x1 {
+            let dx = mut_x.to_f64() + 0.5 - cx
+            let dy = mut_y.to_f64() + 0.5 - cy
+            if dx * dx + dy * dy <= r2 {
+                let px = mut_x.to_f64() + 0.5
+                let py = mut_y.to_f64() + 0.5
+                let skip = false
+                for rx in rails {
+                    if px > rx - rail_excl && px < rx + rail_excl { skip = true }
+                }
+                if !skip && near_dot(px, py, dots.clone(), dot_excl) { skip = true }
+                if !skip && mut_x >= 0i64 && mut_y >= 0i64 && mut_x.to_u64() < w && mut_y.to_u64() < h {
+                    let idx = (mut_y.to_u64() * w + mut_x.to_u64()) * 4u64
+                    buf[idx] = 0u8; buf[idx + 1u64] = 0u8; buf[idx + 2u64] = 0u8; buf[idx + 3u64] = 0u8
+                }
+            }
+            mut_x += 1i64
+        }
+        mut_y += 1i64
+    }
+}
+
+/// Per-row curve: halo erase clipped away from rail columns and dots, crossing disc erase on rail intersections, then color.
+pub fn bezier_halo_rails(mut buf: Vec<u8>, w: u64, h: u64,
+    x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64,
+    thick: f64, c: (u8, u8, u8), rails: Vec<f64>, dots: Vec<Pt>, dot_excl: f64, rail_excl: f64, cross_r: f64) {
+    let steps = 64u64
+    let pts: Vec<Pt> = Vec.with_capacity(65u64)
+    let i = 0u64
+    while i <= steps {
+        let t = i.to_f64() / steps.to_f64()
+        let u = 1.0 - t
+        let x = u*u*u*x0 + 3.0*u*u*t*x1 + 3.0*u*t*t*x2 + t*t*t*x3
+        let y = u*u*u*y0 + 3.0*u*u*t*y1 + 3.0*u*t*t*y2 + t*t*t*y3
+        pts.push(Pt { x: x, y: y })
+        i += 1u64
+    }
+    let halo_r = (thick + 8.0) * 0.5
+    for pt in pts.clone() {
+        circle_erase_excl(mut buf, w, h, pt.x, pt.y, halo_r, rails.clone(), rail_excl, dots.clone(), dot_excl)
+    }
+    // Crossing discs: erase a transparent gap in rails only at computed crossings.
+    let si = 0u64
+    while si + 1u64 < pts.len() {
+        let a = pts[si]
+        let b = pts[si + 1u64]
+        for rx in rails.clone() {
+            if (a.x - rx) * (b.x - rx) <= 0.0 && (a.x - b.x).abs() > 0.0001 {
+                let t = (rx - a.x) / (b.x - a.x)
+                let yy = a.y + t * (b.y - a.y)
+                if yy >= 0.0 && yy <= h.to_f64() && !near_dot(rx, yy, dots.clone(), dot_excl) {
+                    circle_erase(mut buf, w, h, rx, yy, cross_r)
+                }
+            }
+        }
+        si += 1u64
+    }
+    // Color pass (no erase).
+    let k = 0u64
+    while k + 1u64 < pts.len() {
+        line(mut buf, w, h, pts[k].x, pts[k].y, pts[k + 1u64].x, pts[k + 1u64].y, thick, c)
+        k += 1u64
+    }
+}
+
 /// Render the visible graph gutter as a straight-alpha RGBA image.
 pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, dirty_offset: u64) -> PixelImage {
     let _ = width_cells
@@ -327,14 +418,29 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         }
         mut_i += 1u64
     }
+    let rail_xs: Vec<f64> = Vec.new()
     for l in 0..mut_lane_cols {
         if lane_max[l] >= lane_min[l] && lane_slot[l] >= 0i64 {
             let x = lane_center_px(l, cell_w, pitch_scale) * 2.0
+            rail_xs.push(x)
             let y0 = (lane_min[l].to_u64() * cell_h).to_f64() * 2.0
             let y1 = ((lane_max[l].to_u64() + 1u64) * cell_h).to_f64() * 2.0
             line(mut ss, sw, sh, x, y0, x, y1, thick, slot_rgb(lane_slot[l].to_u64()))
         }
     }
+    // Dot centers (for excluding erase near dots).
+    let dots: Vec<Pt> = Vec.new()
+    for di in top..end {
+        let drow = layouts[di].clone()
+        let ddr = (di - top) + dirty_offset
+        dots.push(Pt {
+            x: lane_center_px(drow.lane, cell_w, pitch_scale) * 2.0,
+            y: ((ddr * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0,
+        })
+    }
+    let dot_excl = dot_r + 8.0
+    let rail_excl = thick * 0.5 + 2.0
+    let cross_r = (line_final * line_scale + 2.0) * 2.0
 
     let i = top
     while i < end {
@@ -358,10 +464,10 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
                 } else {
                     let off = if conn_count >= 2u64 { connector_offset_px(e.from_lane, row.lane, cell_h) * 2.0 } else { 0.0 }
                     let y0 = y_top
-                    let y3 = y_c - dot_r + off
+                    let y3 = y_c - dot_r + off + 4.0
                     let cy1 = y0 + curve_off
                     let cy2 = y3 - curve_off
-                    bezier_halo(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c)
+                    bezier_halo_rails(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c, rail_xs.clone(), dots.clone(), dot_excl, rail_excl, cross_r)
                 }
             } else {
                 let tx = lane_center_px(e.to_lane, cell_w, pitch_scale) * 2.0
@@ -369,11 +475,11 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
                     // Straight on-lane segments are covered by the continuous lane rail.
                 } else {
                     let off = if conn_count >= 2u64 { connector_offset_px(e.to_lane, row.lane, cell_h) * 2.0 } else { 0.0 }
-                    let y0 = y_c + dot_r + off
+                    let y0 = y_c + dot_r + off - 4.0
                     let y3 = y_bot
                     let cy1 = y0 + curve_off
                     let cy2 = y3 - curve_off
-                    bezier_halo(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c)
+                    bezier_halo_rails(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c, rail_xs.clone(), dots.clone(), dot_excl, rail_excl, cross_r)
                 }
             }
         }
