@@ -362,3 +362,8 @@ line 0.5-2.5; invalid values are ignored.
 Crossing halo: through lanes are drawn first; connectors are stroked with an
 opaque dark halo (stroke+3px) before their slot color; dots get a +2px halo;
 selection ring is drawn last. Default lane pitch 2.35*cell_w, cap 20 cols.
+
+Seamless canvas: one RGBA buffer per viewport (no scaling: s=pxw,v=pxh,
+c=cols,r=rows). Vertical lanes are drawn once as continuous paths; connectors
+use destination-out alpha-erase halos (never painted background); dots erase
+only inside their radius so curves stay attached; selection ring drawn last.

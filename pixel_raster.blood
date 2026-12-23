@@ -7,6 +7,9 @@ pub struct PixelImage {
     pub data: Vec<u8>,
 }
 
+fn min_i64(a: i64, b: i64) -> i64 { if a < b { a } else { b } }
+fn max_i64(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+
 /// Branch slot RGB palette, identical to graph_render.slot_color.
 pub fn slot_rgb(slot: u64) -> (u8, u8, u8) {
     match slot % 12u64 {
@@ -35,6 +38,68 @@ priv fn put_px(mut buf: Vec<u8>, w: u64, h: u64, x: i64, y: i64, c: (u8, u8, u8)
     buf[idx + 1u64] = c.1
     buf[idx + 2u64] = c.2
     buf[idx + 3u64] = 255u8
+}
+
+priv fn clear_px(mut buf: Vec<u8>, w: u64, h: u64, x: i64, y: i64) {
+    if x < 0i64 || y < 0i64 { return }
+    let xu = x.to_u64()
+    let yu = y.to_u64()
+    if xu >= w || yu >= h { return }
+    let idx = (yu * w + xu) * 4u64
+    buf[idx] = 0u8
+    buf[idx + 1u64] = 0u8
+    buf[idx + 2u64] = 0u8
+    buf[idx + 3u64] = 0u8
+}
+
+/// Destination-out alpha erase of a filled circle.
+pub fn circle_erase(mut buf: Vec<u8>, w: u64, h: u64, cx: f64, cy: f64, r: f64) {
+    if r <= 0.0 { return }
+    let x0 = (cx - r).floor().to_i64()
+    let x1 = (cx + r).ceil().to_i64()
+    let y0 = (cy - r).floor().to_i64()
+    let y1 = (cy + r).ceil().to_i64()
+    let r2 = r * r
+    let mut_y = y0
+    while mut_y <= y1 {
+        let mut_x = x0
+        while mut_x <= x1 {
+            let dx = mut_x.to_f64() + 0.5 - cx
+            let dy = mut_y.to_f64() + 0.5 - cy
+            if dx * dx + dy * dy <= r2 { clear_px(mut buf, w, h, mut_x, mut_y) }
+            mut_x += 1i64
+        }
+        mut_y += 1i64
+    }
+}
+
+pub fn line_erase(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, thick: f64) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let dist = (dx * dx + dy * dy).sqrt()
+    let steps = if dist < 1.0 { 1u64 } else { (dist * 2.0).ceil().to_u64() }
+    let r = thick * 0.5
+    let i = 0u64
+    while i <= steps {
+        let t = i.to_f64() / steps.to_f64()
+        circle_erase(mut buf, w, h, x0 + dx * t, y0 + dy * t, r)
+        i += 1u64
+    }
+}
+
+pub fn bezier_erase(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, thick: f64) {
+    let approx = ((x3 - x0).abs() + (y3 - y0).abs()) * 2.0
+    let steps = if approx < 16.0 { 16u64 } else { approx.ceil().to_u64() }
+    let r = thick * 0.5
+    let i = 0u64
+    while i <= steps {
+        let t = i.to_f64() / steps.to_f64()
+        let u = 1.0 - t
+        let x = u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3
+        let y = u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3
+        circle_erase(mut buf, w, h, x, y, r)
+        i += 1u64
+    }
 }
 
 /// Filled circle in supersample pixel coordinates.
@@ -116,14 +181,14 @@ pub fn bezier(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f
     }
 }
 
-/// Stroke with background halo (stroke + 3 final px) then branch color.
+/// Alpha-erase halo (stroke + 4 final px extra = 2 px clear each side) then color.
 pub fn line_halo(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, thick: f64, c: (u8, u8, u8)) {
-    line(mut buf, w, h, x0, y0, x1, y1, thick + 6.0, halo_bg())
+    line_erase(mut buf, w, h, x0, y0, x1, y1, thick + 8.0)
     line(mut buf, w, h, x0, y0, x1, y1, thick, c)
 }
 
 pub fn bezier_halo(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, thick: f64, c: (u8, u8, u8)) {
-    bezier(mut buf, w, h, x0, y0, x1, y1, x2, y2, x3, y3, thick + 6.0, halo_bg())
+    bezier_erase(mut buf, w, h, x0, y0, x1, y1, x2, y2, x3, y3, thick + 8.0)
     bezier(mut buf, w, h, x0, y0, x1, y1, x2, y2, x3, y3, thick, c)
 }
 
@@ -222,6 +287,55 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
     let sel_y = 0.0f64
     let sel_r = 0.0f64
     let sel_active = false
+
+    // Continuous vertical lane rails: one path per lane across its span in the viewport.
+    let lane_min: Vec<i64> = Vec.with_capacity(mut_lane_cols)
+    let lane_max: Vec<i64> = Vec.with_capacity(mut_lane_cols)
+    let lane_slot: Vec<i64> = Vec.with_capacity(mut_lane_cols)
+    for _ in 0..mut_lane_cols {
+        lane_min.push(999999i64)
+        lane_max.push(-1i64)
+        lane_slot.push(-1i64)
+    }
+    let mut_i = top
+    while mut_i < end {
+        let row = layouts[mut_i].clone()
+        let dr = ((mut_i - top) + dirty_offset).to_i64()
+        for l in 0..mut_lane_cols {
+            let involved = l == row.lane
+            let slot = if involved { row.node_color.to_i64() } else { -1i64 }
+            for e in row.edges {
+                if e.kind == holygit.graph_core.EdgeKind.Through && e.from_lane == l {
+                    lane_min[l] = min_i64(lane_min[l], dr)
+                    lane_max[l] = max_i64(lane_max[l], dr)
+                    if lane_slot[l] < 0i64 { lane_slot[l] = e.color.to_i64() }
+                } else if e.kind == holygit.graph_core.EdgeKind.Incoming && e.from_lane == l {
+                    lane_min[l] = min_i64(lane_min[l], dr)
+                    lane_max[l] = max_i64(lane_max[l], dr)
+                    if lane_slot[l] < 0i64 { lane_slot[l] = e.color.to_i64() }
+                } else if e.kind == holygit.graph_core.EdgeKind.Outgoing && e.to_lane == l {
+                    lane_min[l] = min_i64(lane_min[l], dr)
+                    lane_max[l] = max_i64(lane_max[l], dr)
+                    if lane_slot[l] < 0i64 { lane_slot[l] = e.color.to_i64() }
+                }
+            }
+            if involved {
+                lane_min[l] = min_i64(lane_min[l], dr)
+                lane_max[l] = max_i64(lane_max[l], dr)
+                if lane_slot[l] < 0i64 { lane_slot[l] = slot }
+            }
+        }
+        mut_i += 1u64
+    }
+    for l in 0..mut_lane_cols {
+        if lane_max[l] >= lane_min[l] && lane_slot[l] >= 0i64 {
+            let x = lane_center_px(l, cell_w, pitch_scale) * 2.0
+            let y0 = (lane_min[l].to_u64() * cell_h).to_f64() * 2.0
+            let y1 = ((lane_max[l].to_u64() + 1u64) * cell_h).to_f64() * 2.0
+            line(mut ss, sw, sh, x, y0, x, y1, thick, slot_rgb(lane_slot[l].to_u64()))
+        }
+    }
+
     let i = top
     while i < end {
         let row = layouts[i].clone()
@@ -230,26 +344,17 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let y_bot = ((display_row + 1u64) * cell_h).to_f64() * 2.0
         let y_c = ((display_row * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0
         let node_x = lane_center_px(row.lane, cell_w, pitch_scale) * 2.0
-        // 1) Through lanes first (vertical continuity).
-        for e in row.edges {
-            if e.kind == holygit.graph_core.EdgeKind.Through {
-                let x = lane_center_px(e.from_lane, cell_w, pitch_scale) * 2.0
-                line(mut ss, sw, sh, x, y_top, x, y_bot, thick, slot_rgb(e.color))
-            }
-        }
-        // Count non-through connectors for parallel offset.
         let conn_count = 0u64
         for e in row.edges {
             if e.kind != holygit.graph_core.EdgeKind.Through { conn_count += 1u64 }
         }
-        // 2) Connectors/curves with opaque background halo.
         for e in row.edges {
             if e.kind == holygit.graph_core.EdgeKind.Through { continue }
             let c = slot_rgb(e.color)
             if e.kind == holygit.graph_core.EdgeKind.Incoming {
                 let fx = lane_center_px(e.from_lane, cell_w, pitch_scale) * 2.0
                 if e.from_lane == row.lane {
-                    line_halo(mut ss, sw, sh, node_x, y_top, node_x, y_c - dot_r, thick, c)
+                    // Straight on-lane segments are covered by the continuous lane rail.
                 } else {
                     let off = if conn_count >= 2u64 { connector_offset_px(e.from_lane, row.lane, cell_h) * 2.0 } else { 0.0 }
                     let y0 = y_top
@@ -261,7 +366,7 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
             } else {
                 let tx = lane_center_px(e.to_lane, cell_w, pitch_scale) * 2.0
                 if e.to_lane == row.lane {
-                    line_halo(mut ss, sw, sh, node_x, y_c + dot_r, node_x, y_bot, thick, c)
+                    // Straight on-lane segments are covered by the continuous lane rail.
                 } else {
                     let off = if conn_count >= 2u64 { connector_offset_px(e.to_lane, row.lane, cell_h) * 2.0 } else { 0.0 }
                     let y0 = y_c + dot_r + off
@@ -272,14 +377,16 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
                 }
             }
         }
-        // 3) Dots with opaque halo ring +2px.
         let nc = slot_rgb(row.node_color)
         let mut_out = 0u64
         for e in row.edges { if e.kind == holygit.graph_core.EdgeKind.Outgoing { mut_out += 1u64 } }
-        circle_filled(mut ss, sw, sh, node_x, y_c, dot_r + 4.0, halo_bg())
+        // Alpha-erase inside/under the dot; curves stay attached at the dot edge.
         if mut_out > 1u64 {
+            let inner = if dot_r > stroke * 0.5 { dot_r - stroke * 0.5 } else { 0.0 }
+            circle_erase(mut ss, sw, sh, node_x, y_c, inner)
             ring(mut ss, sw, sh, node_x, y_c, dot_r, stroke, nc)
         } else {
+            circle_erase(mut ss, sw, sh, node_x, y_c, dot_r)
             circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
         }
         if i == s.selected {
@@ -290,7 +397,6 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         }
         i += 1u64
     }
-    // Selection ring last, no halo cut through it.
     if sel_active {
         ring(mut ss, sw, sh, sel_x, sel_y, sel_r, thick, (240u8, 240u8, 250u8))
     }
