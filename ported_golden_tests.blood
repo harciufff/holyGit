@@ -1,0 +1,85 @@
+/// Golden frames ported from Gitunia test topologies + holyGit fixture snapshot (MIT attribution in NOTICE).
+namespace holygit.ported_golden_tests
+
+priv fn c(hash: str, parents: Vec<str>, refs: Vec<str>) -> holygit.Commit {
+    holygit.Commit { hash: hash.clone(), short: hash.clone(), parents: parents.clone(), refs: refs.clone(), author: "agent".clone(), time: 1766500000i64, subject: hash.clone() }
+}
+
+priv fn frame_text(commits: Vec<holygit.Commit>, width_lanes: u64) -> str {
+    let rows = holygit.graph_core.layout(commits, "main")
+    let out = "".clone()
+    let g = holygit.graph_render.GlyphSet.unicode()
+    let plan = holygit.graph_render.RowDiagonals.none()
+    for i in 0..rows.len() {
+        let cells = holygit.graph_render.build_cells(rows[i].clone(), width_lanes, g.clone(), false, plan.clone())
+        let text = "".clone()
+        for cell in cells { std.text.push(mut text, cell.glyph) }
+        if i > 0u64 { std.text.push_byte(mut out, '|') }
+        std.text.push(mut out, text)
+    }
+    out
+}
+
+test "ported golden frames linear and merge" {
+    let linear: Vec<holygit.Commit> = Vec.new()
+    linear.push(c("c", ["b"], Vec.new()))
+    linear.push(c("b", ["a"], Vec.new()))
+    linear.push(c("a", [], ["main".clone()]))
+    assert frame_text(linear, 1u64) == "● |├ |● "
+
+    let merge: Vec<holygit.Commit> = Vec.new()
+    merge.push(c("m", ["a", "b"], ["main".clone()]))
+    merge.push(c("a", ["base"], Vec.new()))
+    merge.push(c("b", ["base"], Vec.new()))
+    merge.push(c("base", [], Vec.new()))
+    let f = frame_text(merge, 2u64)
+    assert f.contains("○")
+    assert f.contains("╮")
+    assert f.contains("╯")
+}
+
+test "ported golden frames octopus and criss-cross" {
+    let oct: Vec<holygit.Commit> = Vec.new()
+    oct.push(c("o", ["a", "b", "d"], ["main".clone()]))
+    oct.push(c("a", [], Vec.new()))
+    oct.push(c("b", [], Vec.new()))
+    oct.push(c("d", [], Vec.new()))
+    let f = frame_text(oct, 3u64)
+    assert f.contains("○")
+    assert f.contains("┬")
+    assert f.contains("╮")
+
+    let cross: Vec<holygit.Commit> = Vec.new()
+    cross.push(c("a", ["b", "c"], ["main".clone()]))
+    cross.push(c("b", ["d"], Vec.new()))
+    cross.push(c("c", ["d"], Vec.new()))
+    cross.push(c("d", [], Vec.new()))
+    let f2 = frame_text(cross, 2u64)
+    assert f2.contains("○")
+    assert f2.contains("│")
+}
+
+test "ported color slots keep dot line and pill coherent" {
+    let cs: Vec<holygit.Commit> = Vec.new()
+    cs.push(c("tip", ["p"], ["feature/palette".clone()]))
+    cs.push(c("p", [], ["main".clone()]))
+    let rows = holygit.graph_core.layout(cs, "main")
+    let tip = rows[0]
+    assert tip.node_color == tip.label_slots[0].slot
+    // The lane continues with the same slot for the branch's whole life.
+    assert tip.edges[0].color == tip.node_color
+}
+
+test "ported attribution notice and MIT header exist" {
+    provide { std.sys.SystemFs } {
+        let notice = std.sys.Fs.read_text("NOTICE")?
+        assert notice.contains("Gitunia")
+        assert notice.contains("MIT License")
+        let core = std.sys.Fs.read_text("graph_core.blood")?
+        assert core.contains("Gitunia")
+        let render = std.sys.Fs.read_text("graph_render.blood")?
+        assert render.contains("Gitunia")
+        let wire = std.sys.Fs.read_text("view_graph.blood")?
+        assert wire.contains("Gitunia")
+    }
+}

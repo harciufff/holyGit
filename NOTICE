@@ -1,0 +1,27 @@
+holyGit includes a Blood port of the graph layout and rendering engine from Gitunia.
+
+Gitunia
+Copyright (c) Aleksandras T.
+https://github.com/Aleksanderis/Gitunia
+Licensed under the MIT License.
+
+Ported source files (translated from C# to Blood):
+- src/Gitunia.Core/Graph/GraphLayoutBuilder.cs -> graph_core.blood
+- src/Gitunia.Core/Graph/BranchColors.cs -> graph_core.blood
+- src/Gitunia.Core/Graph/GraphRow.cs, GraphEdge.cs, GraphEdgeKind.cs, BranchSlot.cs -> graph_core.blood
+- src/Gitunia.Core/Graph/GraphSplicer.cs -> graph_core.blood
+- src/Gitunia.Tui/Rendering/Graph/GraphGlyphSet.cs -> graph_render.blood
+- src/Gitunia.Tui/Rendering/Graph/GraphDiagonals.cs -> graph_render.blood
+- src/Gitunia.Tui/Rendering/Graph/LaneCellBuilder.cs -> graph_render.blood
+- src/Gitunia.Tui/Rendering/Graph/GraphCell.cs, LineDirections.cs, DiagonalMark.cs -> graph_render.blood
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.

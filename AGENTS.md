@@ -317,3 +317,16 @@ theme choice, Windows support, plugin system, telemetry, accounts.
 - Branch/tag labels are inline background pills immediately before the subject.
 - Merged branch labels are hidden unless live in a worktree; `b` toggles them.
 - `--graph=kitty` is only on the tournament B variant (not merged); A is default.
+
+## Graph engine (ported from Gitunia, MIT)
+
+- `graph_core.blood` ports Gitunia's GraphLayoutBuilder, BranchColors (12 name-hashed
+  slots with collision avoidance), typed edges (Incoming/Through/Outgoing), label slots
+  and GraphSplicer. `graph_render.blood` ports GraphGlyphSet, GraphDiagonals and
+  LaneCellBuilder. Attribution: `NOTICE` + MIT headers in ported modules.
+- Dot legend: `●` normal, `○` merge, `├` undecorated mid-branch line node,
+  `◉` current branch, `◇` local branch; color comes from the branch slot so dot,
+  line and pill share the same color. Diagonals `╲ ╱` connect bends.
+- `view_graph.blood` is wiring only; old graph.blood renderer removed.
+- ASCII fallback and Powerline label caps are cut; glyphs are unicode box/geometry
+  or ASCII only.
