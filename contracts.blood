@@ -176,6 +176,15 @@ pub struct AppState {
     pub pending_refresh: bool = false,
     /// Number of commits that appeared in the last reload (status-bar indicator).
     pub new_count: u64 = 0,
+    /// Grid columns of the worktree card view (set on draw for j/k/h/l navigation).
+    pub wt_cols: u64 = 1,
+    /// Path/branch a pending remove or prune action targets.
+    pub pending_path: str = "",
+    pub pending_branch: str = "",
+    /// Set by the worktrees `o` action: main prints `cd <path>` after the TUI exits.
+    pub cd_path: str = "",
+    /// Selected graph row is the uncommitted-changes pseudo-row.
+    pub dirty_selected: bool = false,
 }
 
 pub fn AppState.new(repo: str) -> AppState {
