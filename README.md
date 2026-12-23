@@ -110,3 +110,19 @@ Seamless canvas: one RGBA buffer per viewport (no scaling: s=pxw,v=pxh,
 c=cols,r=rows). Vertical lanes are drawn once as continuous paths; connectors
 use destination-out alpha-erase halos (never painted background); dots erase
 only inside their radius so curves stay attached; selection ring drawn last.
+
+
+## Repository layout
+
+- `src/app/`: `main.blood`, `shell.blood`, `contracts.blood`
+- `src/git/`: `git.blood`, `watch.blood`, `conflicts.blood`, `fuzzy.blood`
+- `src/graph/`: `graph_core.blood`, `graph_render.blood` (Gitunia port, MIT)
+- `src/pixel/`: `pixel_raster.blood`, `pixel_protocol.blood`, `pixel_integration.blood`, `graphics_probe.blood`
+- `src/views/`: `view_graph.blood`, `view_worktrees.blood`, `view_diff.blood`, `view_dirty.blood`
+- `tests/`: all `*_tests.blood` suites; `fixtures/` holds the fixture contract/script
+- `snapshots/`: current golden snapshots only; `holy` binary is no longer tracked
+  (build with `blood build -o ./holy`).
+
+Pixel renderer is edge-based: one path per parent-child relation, crossings get a
+transparent erase disc only at computed intersections, dots drawn last, selection
+ring last. No rails, no painted background halos.

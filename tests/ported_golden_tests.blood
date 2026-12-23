@@ -75,11 +75,11 @@ test "ported attribution notice and MIT header exist" {
         let notice = std.sys.Fs.read_text("NOTICE")?
         assert notice.contains("Gitunia")
         assert notice.contains("MIT License")
-        let core = std.sys.Fs.read_text("graph_core.blood")?
+        let core = std.sys.Fs.read_text("src/graph/graph_core.blood")?
         assert core.contains("Gitunia")
-        let render = std.sys.Fs.read_text("graph_render.blood")?
+        let render = std.sys.Fs.read_text("src/graph/graph_render.blood")?
         assert render.contains("Gitunia")
-        let wire = std.sys.Fs.read_text("view_graph.blood")?
+        let wire = std.sys.Fs.read_text("src/views/view_graph.blood")?
         assert wire.contains("Gitunia")
     }
 }
