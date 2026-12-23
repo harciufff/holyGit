@@ -221,3 +221,25 @@ test "rail alpha stays >200 below filled and merge dots" {
         assert max_a > 200u8
     }
 }
+
+test "crossing gap both sides and rail continuous away from crossings" {
+    let s = crossing_state()
+    let img = holygit.pixel_raster.render(s, 140u64, 4u64, 0u64, 0u64)
+    // lane 1 center x = (0.9 + 3.0)*10 = 39px (pitch 3 at 140 cols)
+    let gap = false
+    for y in 60..80u64 {
+        for x in 36..43u64 {
+            if img.data[(y * img.w + x) * 4u64 + 3u64] == 0u8 { gap = true }
+        }
+    }
+    assert gap
+    // Rail lane 1 is continuous in the earlier rows away from the crossing.
+    for y in 20..42u64 {
+        let max_a = 0u8
+        for x in 36..43u64 {
+            let a = img.data[(y * img.w + x) * 4u64 + 3u64]
+            if a > max_a { max_a = a }
+        }
+        assert max_a > 200u8
+    }
+}

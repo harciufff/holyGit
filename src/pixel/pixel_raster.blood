@@ -309,10 +309,10 @@ priv fn circle_erase_excl(mut buf: Vec<u8>, w: u64, h: u64, cx: f64, cy: f64, r:
     }
 }
 
-/// Per-row curve: halo erase clipped away from rail columns and dots, crossing disc erase on rail intersections, then color.
+/// Per-row curve: full alpha-erase halo (dot exclusion only), then color; records crossing intervals per rail.
 pub fn bezier_halo_rails(mut buf: Vec<u8>, w: u64, h: u64,
     x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64,
-    thick: f64, c: (u8, u8, u8), rails: Vec<f64>, dots: Vec<Pt>, dot_excl: f64, rail_excl: f64, cross_r: f64) {
+    thick: f64, c: (u8, u8, u8), rails: Vec<f64>, mut intervals: Vec<Vec<Pt>>, dots: Vec<Pt>, dot_excl: f64, cross_r: f64) {
     let steps = 64u64
     let pts: Vec<Pt> = Vec.with_capacity(65u64)
     let i = 0u64
@@ -325,25 +325,22 @@ pub fn bezier_halo_rails(mut buf: Vec<u8>, w: u64, h: u64,
         i += 1u64
     }
     let halo_r = (thick + 8.0) * 0.5 + 2.0
+    let no_rails: Vec<f64> = Vec.new()
     for pt in pts.clone() {
-        circle_erase_excl(mut buf, w, h, pt.x, pt.y, halo_r, rails.clone(), rail_excl, dots.clone(), dot_excl)
+        circle_erase_excl(mut buf, w, h, pt.x, pt.y, halo_r, no_rails.clone(), 0.0, dots.clone(), dot_excl)
     }
-    // Crossing discs: erase a transparent gap in rails only at computed crossings.
-    let si = 0u64
-    while si + 1u64 < pts.len() {
-        let a = pts[si]
-        let b = pts[si + 1u64]
-        for rx in rails.clone() {
-            let own_lane = (rx - x0).abs() < 0.001 || (rx - x3).abs() < 0.001
-            if !own_lane && (a.x - rx) * (b.x - rx) <= 0.0 && (a.x - b.x).abs() > 0.0001 {
-                let t = (rx - a.x) / (b.x - a.x)
-                let yy = a.y + t * (b.y - a.y)
-                if yy >= 0.0 && yy <= h.to_f64() && !near_dot(rx, yy, dots.clone(), dot_excl) {
-                    circle_erase(mut buf, w, h, rx, yy, cross_r)
+    // Collect rail crossing intervals where curve comes within cross_r of a rail (incl. tangential/parallel).
+    if rails.len() > 0u64 {
+        for pt in pts.clone() {
+            if near_dot(pt.x, pt.y, dots.clone(), dot_excl) { continue }
+            for li in 0..rails.len() {
+                let rx = rails[li]
+                let own_lane = (rx - x0).abs() < 0.001 || (rx - x3).abs() < 0.001
+                if !own_lane && (pt.x - rx).abs() <= cross_r {
+                    intervals[li].push(Pt { x: pt.y - cross_r, y: pt.y + cross_r })
                 }
             }
         }
-        si += 1u64
     }
     // Color pass (no erase).
     let k = 0u64
@@ -423,11 +420,16 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         }
         mut_i += 1u64
     }
-    let rail_xs: Vec<f64> = Vec.new()
+    let rail_xs: Vec<f64> = Vec.with_capacity(mut_lane_cols)
+    for l in 0..mut_lane_cols {
+        rail_xs.push(lane_center_px(l, cell_w, pitch_scale) * 2.0)
+    }
+    let rail_intervals: Vec<Vec<Pt>> = Vec.new()
+    for _ in 0..mut_lane_cols { rail_intervals.push(Vec.new()) }
+    // Pass 1: rails.
     for l in 0..mut_lane_cols {
         if lane_max[l] >= lane_min[l] && lane_slot[l] >= 0i64 {
-            let x = lane_center_px(l, cell_w, pitch_scale) * 2.0
-            rail_xs.push(x)
+            let x = rail_xs[l]
             let y0 = (lane_min[l].to_u64() * cell_h).to_f64() * 2.0
             let y1 = ((lane_max[l].to_u64() + 1u64) * cell_h).to_f64() * 2.0
             line(mut ss, sw, sh, x, y0, x, y1, thick, slot_rgb(lane_slot[l].to_u64()))
@@ -472,7 +474,7 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
                     let y3 = y_c - dot_r + off + 4.0
                     let cy1 = y0 + curve_off
                     let cy2 = y3 - curve_off
-                    bezier_halo_rails(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c, rail_xs.clone(), dots.clone(), dot_excl, rail_excl, cross_r)
+                    bezier_halo_rails(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c, rail_xs.clone(), mut rail_intervals, dots.clone(), dot_excl, cross_r)
                 }
             } else {
                 let tx = lane_center_px(e.to_lane, cell_w, pitch_scale) * 2.0
@@ -484,25 +486,9 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
                     let y3 = y_bot
                     let cy1 = y0 + curve_off
                     let cy2 = y3 - curve_off
-                    bezier_halo_rails(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c, rail_xs.clone(), dots.clone(), dot_excl, rail_excl, cross_r)
+                    bezier_halo_rails(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c, rail_xs.clone(), mut rail_intervals, dots.clone(), dot_excl, cross_r)
                 }
             }
-        }
-        let nc = slot_rgb(row.node_color)
-        let mut_out = 0u64
-        for e in row.edges { if e.kind == holygit.graph_core.EdgeKind.Outgoing { mut_out += 1u64 } }
-        // Alpha-erase inside/under the dot; curves stay attached at the dot edge.
-        if mut_out > 1u64 {
-            let inner = if dot_r > stroke * 0.5 { dot_r - stroke * 0.5 } else { 0.0 }
-            circle_erase(mut ss, sw, sh, node_x, y_c, inner)
-            // Restore the rail/curve core through the ring, clipped to the inner disc.
-            if inner > 0.0 {
-                line(mut ss, sw, sh, node_x, y_c - inner, node_x, y_c + inner, thick, nc)
-            }
-            ring(mut ss, sw, sh, node_x, y_c, dot_r, stroke, nc)
-        } else {
-            // Filled dot: paint over the rail/curves, never erase under it.
-            circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
         }
         if i == s.selected {
             sel_x = node_x
@@ -511,6 +497,53 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
             sel_active = true
         }
         i += 1u64
+    }
+    // Pass 3: redraw rails outside crossing intervals.
+    for l in 0..mut_lane_cols {
+        if lane_max[l] >= lane_min[l] && lane_slot[l] >= 0i64 {
+            let x = rail_xs[l]
+            let ry0 = (lane_min[l].to_u64() * cell_h).to_f64() * 2.0
+            let ry1 = ((lane_max[l].to_u64() + 1u64) * cell_h).to_f64() * 2.0
+            let ivs = rail_intervals[l].clone()
+            // Sort intervals by start and merge.
+            ivs.sort_by { a, b => if a.x < b.x { Ordering.Less } else if a.x > b.x { Ordering.Greater } else { Ordering.Equal } }
+            let cursor = ry0
+            for iv in ivs {
+                let s0 = if iv.x < ry0 { ry0 } else { iv.x }
+                let s1 = if iv.y > ry1 { ry1 } else { iv.y }
+                if s1 > ry0 && s0 < ry1 {
+                    if s0 > cursor {
+                        line(mut ss, sw, sh, x, cursor, x, s0, thick, slot_rgb(lane_slot[l].to_u64()))
+                    }
+                    if s1 > cursor { cursor = s1 }
+                }
+            }
+            if cursor < ry1 {
+                line(mut ss, sw, sh, x, cursor, x, ry1, thick, slot_rgb(lane_slot[l].to_u64()))
+            }
+        }
+    }
+    // Dots last (no erase under dots).
+    let mut_i2 = top
+    while mut_i2 < end {
+        let drow = layouts[mut_i2].clone()
+        let ddr = (mut_i2 - top) + dirty_offset
+        let node_x = lane_center_px(drow.lane, cell_w, pitch_scale) * 2.0
+        let y_c = ((ddr * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0
+        let nc = slot_rgb(drow.node_color)
+        let mut_out = 0u64
+        for e in drow.edges { if e.kind == holygit.graph_core.EdgeKind.Outgoing { mut_out += 1u64 } }
+        if mut_out > 1u64 {
+            let inner = if dot_r > stroke * 0.5 { dot_r - stroke * 0.5 } else { 0.0 }
+            circle_erase(mut ss, sw, sh, node_x, y_c, inner)
+            if inner > 0.0 {
+                line(mut ss, sw, sh, node_x, y_c - inner, node_x, y_c + inner, thick, nc)
+            }
+            ring(mut ss, sw, sh, node_x, y_c, dot_r, stroke, nc)
+        } else {
+            circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
+        }
+        mut_i2 += 1u64
     }
     if sel_active {
         ring(mut ss, sw, sh, sel_x, sel_y, sel_r, thick, (240u8, 240u8, 250u8))
