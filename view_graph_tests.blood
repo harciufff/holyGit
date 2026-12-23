@@ -1,0 +1,109 @@
+/// Headless tests for the graph view (Lane B, `lane/graph`).
+namespace bloodline.view_graph_tests
+
+priv fn fixture_state() -> bloodline.AppState {
+    let s = bloodline.AppState.new(".")
+    s.repo = ".".clone()
+    s.repo_name = "fixture".clone()
+    s.branch = "main".clone()
+    s.commits = bloodline.fixture_commits()
+    s
+}
+
+test "view_graph_relative_time_buckets" {
+    assert bloodline.view_graph.relative_time(1000i64, 1000i64) == "now"
+    assert bloodline.view_graph.relative_time(1000i64, 1010i64) == "now"
+    assert bloodline.view_graph.relative_time(1000i64, 940i64) == "1m"
+    assert bloodline.view_graph.relative_time(1000i64, 100i64) == "15m"
+    assert bloodline.view_graph.relative_time(10000i64, 2800i64) == "2h"
+    assert bloodline.view_graph.relative_time(200000i64, 200000i64 - 86400i64 * 3i64) == "3d"
+    assert bloodline.view_graph.relative_time(40000000i64, 10000000i64) == "11mo"
+    assert bloodline.view_graph.relative_time(40000000i64, 0i64) == "1y"
+}
+
+test "view_graph_draws_subjects_hashes_and_chips" {
+    let s = fixture_state()
+    let app = tui.TestApp.new<bloodline.Msg>(100u16, 24u16)
+    app.draw { mut v => bloodline.view_graph.draw(s, mut v) }
+    assert app.contains("feat: merge lane/graph into main")
+    assert app.contains("chore: wire refresh task")
+    assert app.contains("feat: graph view renders lanes")
+    assert app.contains("fix: lane colors stable per branch")
+    assert app.contains("docs: initial commit")
+    // short hashes
+    assert app.contains("a1b2c3d")
+    assert app.contains("e5f6a1b")
+    // ref chips
+    assert app.contains("[main]")
+    assert app.contains("[origin/main]")
+    assert app.contains("[lane/graph]")
+    // author and relative times (baseline is newest commit 1766500000)
+    assert app.contains("harjeet")
+    assert app.contains("agent")
+    assert app.contains("now")
+    assert app.contains("2h")
+    // graph glyphs: lane rail appears on the merge row (row 1)
+    assert app.row(0u64).contains("•")
+    assert !app.row(0u64).contains("│")
+    assert app.row(1u64).contains("•")
+    assert app.row(1u64).contains("│")
+}
+
+test "view_graph_selected_row_highlight_changes_output" {
+    let unselected = fixture_state()
+    let app0 = tui.TestApp.new<bloodline.Msg>(100u16, 24u16)
+    app0.draw { mut v => bloodline.view_graph.draw(unselected, mut v) }
+
+    let selected = fixture_state()
+    selected.selected = 1u64
+    let app1 = tui.TestApp.new<bloodline.Msg>(100u16, 24u16)
+    app1.draw { mut v => bloodline.view_graph.draw(selected, mut v) }
+    assert app1.contains("chore: wire refresh task")
+    // Selection background is actually emitted (SGR background code) and differs from unselected.
+    assert app1.ansi_str().contains("48;")
+    assert app1.ansi_str() != app0.ansi_str()
+
+    // Redraw keeps the highlight and the same selected row.
+    app1.draw { mut v => bloodline.view_graph.draw(selected, mut v) }
+    assert app1.contains("chore: wire refresh task")
+    assert app1.ansi_str() != app0.ansi_str()
+}
+
+test "view_graph_scrolls_from_graph_top" {
+    let s = fixture_state()
+    s.graph_top = 2u64
+    let app = tui.TestApp.new<bloodline.Msg>(100u16, 24u16)
+    app.draw { mut v => bloodline.view_graph.draw(s, mut v) }
+    assert !app.contains("feat: merge lane/graph into main")
+    assert app.contains("feat: graph view renders lanes")
+    assert app.contains("docs: initial commit")
+}
+
+test "view_graph_narrow_terminal_drops_author_then_time" {
+    let s = fixture_state()
+
+    // 70 cols: author dropped, relative time still present, subject kept.
+    let app70 = tui.TestApp.new<bloodline.Msg>(70u16, 24u16)
+    app70.draw { mut v => bloodline.view_graph.draw(s, mut v) }
+    assert !app70.contains("harjeet")
+    assert app70.contains("[main]")
+    assert app70.contains("feat: merge lane/graph into main")
+    assert app70.contains("2h")
+
+    // 50 cols: time dropped too; graph + refs + hash + subject remain.
+    let app50 = tui.TestApp.new<bloodline.Msg>(50u16, 24u16)
+    app50.draw { mut v => bloodline.view_graph.draw(s, mut v) }
+    assert !app50.contains("harjeet")
+    assert !app50.contains("now")
+    assert app50.contains("[main]")
+    assert app50.contains("a1b2c3d")
+    assert app50.contains("feat:")
+}
+
+test "view_graph_empty_commits_draws_nothing" {
+    let s = bloodline.AppState.new(".")
+    let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+    app.draw { mut v => bloodline.view_graph.draw(s, mut v) }
+    assert !app.contains("feat:")
+    assert !app.contains("•")
+}
