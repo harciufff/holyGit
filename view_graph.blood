@@ -1,4 +1,12 @@
 /// Graph view (Lane B, `lane/graph`): full-width commit list with lane glyphs, chips and subject.
+///
+/// Branch chips gain a `⌂` worktree marker when that branch is checked out in a linked
+/// (non-main) worktree, colored with that worktree's lane accent. Main worktree branches stay
+/// plain `[main]`.
+///
+/// When the current worktree has uncommitted changes, a warn-colored `▸ Uncommitted changes`
+/// pseudo-row is pinned at the top of the graph (above the first visible commit row). It does
+/// not consume a commit index: `s.selected` and `s.graph_top` still address commit rows only.
 namespace holygit.view_graph
 
 /// Compact relative age from two unix-second timestamps. Pure and testable.
@@ -19,7 +27,7 @@ priv fn clock_baseline(s: holygit.AppState) -> i64 {
     let i = 0u64
     while i < s.commits.len() {
         if s.commits[i].time > newest { newest = s.commits[i].time }
-        i += 1
+        i += 1u64
     }
     newest
 }
@@ -51,9 +59,58 @@ pub fn filtered_rows(s: holygit.AppState) -> Vec<holygit.Commit> {
     holygit.filtered_commits(s)
 }
 
+/// Index of the linked (non-main) worktree that has `branch` checked out, if any.
+/// Its position in `s.worktrees` is used as the stable lane accent index.
+pub fn linked_worktree_index(s: holygit.AppState, branch: str) -> Option<u64> {
+    let i = 0u64
+    while i < s.worktrees.len() {
+        let w = s.worktrees[i]
+        if !w.is_main && w.branch == branch {
+            return Option.Some(i)
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+/// Dirty-state counts suffix for the pseudo-row, e.g. `S2 M5 ?3` (only nonzero shown).
+pub fn dirty_counts(w: holygit.WorktreeInfo) -> str {
+    let out = "".clone()
+    if w.staged > 0u64 {
+        out.push("S${w.staged}")
+    }
+    if w.unstaged > 0u64 {
+        if out.len() > 0u64 { out.push(" ") }
+        out.push("M${w.unstaged}")
+    }
+    if w.untracked > 0u64 {
+        if out.len() > 0u64 { out.push(" ") }
+        out.push("?${w.untracked}")
+    }
+    out
+}
+
 pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let rows = filtered_rows(s)
-    if rows.len() == 0u64 { return }
+    let dirty_wt: Option<holygit.WorktreeInfo> = holygit.view_dirty.dirty_worktree(s)
+    let has_dirty = false
+    let dirty_text = "".clone()
+    match dirty_wt {
+        Option.Some(w) => {
+            if holygit.view_dirty.dirty_total(w) > 0u64 {
+                has_dirty = true
+                dirty_text = "▸ Uncommitted changes".clone()
+                let counts = dirty_counts(w)
+                if counts.len() > 0u64 {
+                    dirty_text.push("  ")
+                    dirty_text.push(counts)
+                }
+            }
+        },
+        Option.None => {},
+    }
+
+    if rows.len() == 0u64 && !has_dirty { return }
     let layouts = holygit.graph.layout(rows)
 
     let total_h = v.height()
@@ -64,6 +121,7 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let fg = th.text.foreground
     let dim = th.faint.foreground
     let accent = th.accent.foreground
+    let warn = th.warn.foreground
     let sel_bg = th.selected
 
     let cols = v.width()
@@ -71,10 +129,22 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let show_time = cols >= 60u16
     let now = clock_baseline(s)
 
+    // The pinned pseudo-row takes one line above the commit viewport.
+    let commit_avail: u64 = if has_dirty {
+        if avail > 1u64 { avail - 1u64 } else { 0u64 }
+    } else {
+        avail
+    }
     let top = s.graph_top
-    let end = if top + avail < rows.len() { top + avail } else { rows.len() }
+    let end = if top + commit_avail < rows.len() { top + commit_avail } else { rows.len() }
 
     v.col_keyed("graph", width: .Fill, height: .Fill) { mut v =>
+        if has_dirty {
+            v.row_keyed("graph-dirty", width: .Fill, height: .fixed(1)) { mut v =>
+                v.text(dirty_text.clone(), foreground: warn, bold: true, dim: false)
+            }
+        }
+
         let i = top
         while i < end {
             let c = rows[i]
@@ -98,13 +168,21 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                     }
                     v.span(" ", tui.Style {})
 
-                    // Branch / remote chips.
+                    // Branch / remote chips; linked-worktree branches add the `⌂` marker.
                     let ri = 0u64
                     while ri < c.refs.len() {
                         let r = c.refs[ri]
-                        v.span("[", tui.Style { foreground: accent, bold: true })
-                        v.span(r, tui.Style { foreground: accent, bold: true })
-                        v.span("] ", tui.Style { foreground: accent, bold: true })
+                        let wti = linked_worktree_index(s, r)
+                        let chip_color: tui.Color = match wti {
+                            Option.Some(idx) => holygit.lane_color(idx),
+                            Option.None => accent,
+                        }
+                        v.span("[", tui.Style { foreground: chip_color, bold: true })
+                        v.span(r, tui.Style { foreground: chip_color, bold: true })
+                        if wti is Option.Some(_) {
+                            v.span(" ⌂", tui.Style { foreground: chip_color, bold: true })
+                        }
+                        v.span("] ", tui.Style { foreground: chip_color, bold: true })
                         ri += 1u64
                     }
 

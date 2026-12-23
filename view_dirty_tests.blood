@@ -1,0 +1,78 @@
+/// Headless tests for the dirty-files view.
+namespace holygit.view_dirty_tests
+
+priv fn dirty_state() -> holygit.AppState {
+    let s = holygit.AppState.new(".")
+    s.repo = "/tmp/holygit-fixture".clone()
+    s.repo_name = "fixture".clone()
+    s.worktrees = holygit.fixture_worktrees()
+    s
+}
+
+test "view_dirty_file_marker_by_category" {
+    // 1 staged, 2 unstaged, 1 untracked.
+    assert holygit.view_dirty.file_marker(0u64, 1u64, 2u64, 1u64) == "S"
+    assert holygit.view_dirty.file_marker(1u64, 1u64, 2u64, 1u64) == "M"
+    assert holygit.view_dirty.file_marker(2u64, 1u64, 2u64, 1u64) == "M"
+    assert holygit.view_dirty.file_marker(3u64, 1u64, 2u64, 1u64) == "?"
+    assert holygit.view_dirty.file_marker(0u64, 0u64, 0u64, 0u64) == "M"
+}
+
+test "view_dirty_worktree_lookup_by_repo_path_and_fallback" {
+    let s = dirty_state()
+    // Exact path match picks the lane/graph worktree.
+    s.repo = "/tmp/holygit-fixture-lanes/graph".clone()
+    match holygit.view_dirty.dirty_worktree(s) {
+        Option.Some(w) => assert w.branch == "lane/graph",
+        Option.None => assert false,
+    }
+    // Trailing slash tolerated.
+    s.repo = "/tmp/holygit-fixture-lanes/graph/".clone()
+    match holygit.view_dirty.dirty_worktree(s) {
+        Option.Some(w) => assert w.branch == "lane/graph",
+        Option.None => assert false,
+    }
+    // Unknown repo path falls back to the first (main) worktree.
+    s.repo = ".".clone()
+    match holygit.view_dirty.dirty_worktree(s) {
+        Option.Some(w) => assert w.branch == "main",
+        Option.None => assert false,
+    }
+    // Empty worktree list -> None.
+    let empty = holygit.AppState.new(".")
+    assert holygit.view_dirty.dirty_worktree(empty) is Option.None
+}
+
+test "view_dirty_draw_renders_title_hint_and_files" {
+    let s = dirty_state()
+    let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
+    app.draw { mut v => holygit.view_dirty.draw(s, mut v) }
+    assert app.contains("Uncommitted changes")
+    assert app.contains("Esc back")
+    assert app.contains("src/main.blood")
+    assert app.contains("README.md")
+    assert app.contains("notes.txt")
+    // Main fixture: 0 staged, 2 unstaged, 1 untracked.
+    assert app.contains("M src/main.blood")
+    assert app.contains("M README.md")
+    assert app.contains("? notes.txt")
+}
+
+test "view_dirty_draw_uses_staged_marker_for_staged_worktree" {
+    let s = dirty_state()
+    s.repo = "/tmp/holygit-fixture-lanes/graph".clone()
+    let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
+    app.draw { mut v => holygit.view_dirty.draw(s, mut v) }
+    assert app.contains("src/main.blood")
+    assert app.contains("S src/main.blood")
+}
+
+test "view_dirty_draw_empty_state" {
+    let s = dirty_state()
+    s.repo = "/tmp/holygit-fixture-lanes/git".clone()
+    let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
+    app.draw { mut v => holygit.view_dirty.draw(s, mut v) }
+    assert app.contains("Uncommitted changes")
+    assert app.contains("No uncommitted changes")
+    assert !app.contains("src/main.blood")
+}

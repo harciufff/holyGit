@@ -1,0 +1,90 @@
+/// Dirty-files view: full-screen list of uncommitted files in the current worktree.
+namespace holygit.view_dirty
+
+priv fn trim_slash(p: str) -> str {
+    if p.len() > 1u64 && p.byte(p.len() - 1u64) == 47u8 {
+        return p[0..p.len() - 1u64].clone()
+    }
+    p.clone()
+}
+
+priv fn same_path(a: str, b: str) -> bool {
+    trim_slash(a) == trim_slash(b)
+}
+
+/// The current worktree: the entry whose path matches `s.repo`, else the first
+/// worktree (normally the main worktree). Returns `None` when the state has none.
+pub fn dirty_worktree(s: holygit.AppState) -> Option<holygit.WorktreeInfo> {
+    let i = 0u64
+    while i < s.worktrees.len() {
+        if same_path(s.worktrees[i].path, s.repo) {
+            return Option.Some(s.worktrees[i].clone())
+        }
+        i += 1u64
+    }
+    if s.worktrees.len() > 0u64 {
+        return Option.Some(s.worktrees[0].clone())
+    }
+    Option.None
+}
+
+/// Total dirty entries in a worktree (staged + unstaged + untracked).
+pub fn dirty_total(w: holygit.WorktreeInfo) -> u64 {
+    w.staged + w.unstaged + w.untracked
+}
+
+/// Marker prefix for the file at `index` in `WorktreeInfo.dirty_files`: `S` staged,
+/// `M` changed, `?` untracked. `dirty_files` carries paths only, so the category is
+/// assigned by position using the worktree's staged/unstaged/untracked counts.
+pub fn file_marker(index: u64, staged: u64, unstaged: u64, untracked: u64) -> str {
+    if index < staged { return "S".clone() }
+    if index < staged + unstaged { return "M".clone() }
+    if index < staged + unstaged + untracked { return "?".clone() }
+    "M".clone()
+}
+
+pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
+    let th = holygit.Theme.from_tui(v.theme())
+
+    v.col_keyed("dirty_root", width: .Fill, height: .Fill) { mut v =>
+        v.row_keyed("dirty_header", width: .Fill, height: .fixed(1), gap: 2) { v =>
+            v.text("Uncommitted changes", foreground: th.fg, bold: true)
+            v.spacer(.Fill, .fixed(1))
+            v.text("Esc back", foreground: th.dim, dim: true)
+        }
+
+        match dirty_worktree(s) {
+            Option.None => {
+                v.text("No uncommitted changes", width: .Fill, height: .fixed(1),
+                    cut: .Right, foreground: th.dim, dim: true)
+            },
+            Option.Some(w) => {
+                if w.dirty_files.len() == 0u64 {
+                    v.text("No uncommitted changes", width: .Fill, height: .fixed(1),
+                        cut: .Right, foreground: th.dim, dim: true)
+                } else {
+                    let i = 0u64
+                    while i < w.dirty_files.len() {
+                        let marker = file_marker(i, w.staged, w.unstaged, w.untracked)
+                        let mc: tui.Color = if marker == "S" {
+                            th.green
+                        } else if marker == "?" {
+                            th.dim
+                        } else {
+                            th.yellow
+                        }
+                        let path = w.dirty_files[i]
+                        v.row_keyed("dirty-file-${i}", width: .Fill, height: .fixed(1)) { mut v =>
+                            v.rich { mut v =>
+                                v.span(marker, tui.Style { foreground: mc, bold: true })
+                                v.span(" ", tui.Style {})
+                                v.span(path, tui.Style { foreground: th.fg })
+                            }
+                        }
+                        i += 1u64
+                    }
+                }
+            },
+        }
+    }
+}
