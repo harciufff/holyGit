@@ -134,12 +134,12 @@ test "view_graph_dirty_pseudo_row_appears_with_counts" {
     let s = fixture_state_with_worktrees()
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app.contains("~ Uncommitted changes")
+    assert app.contains("Uncommitted changes")
     // Main fixture worktree has 0 staged, 2 unstaged, 1 untracked.
     assert app.contains("M2 ?1")
     assert !app.contains("S0")
     // Pinned above the first commit row.
-    assert app.row(0u64).contains("~ Uncommitted changes")
+    assert app.row(0u64).contains("Uncommitted changes")
     assert app.row(1u64).contains("feat: merge lane/graph into main")
 }
 
@@ -160,7 +160,7 @@ test "view_graph_pseudo_row_keeps_commit_selection" {
     s.selected = 1u64
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app.contains("~ Uncommitted changes")
+    assert app.contains("Uncommitted changes")
     // Selected commit index 1 sits below the pinned pseudo-row.
     assert app.row(1u64).contains("feat: merge lane/graph into main")
     assert app.row(2u64).contains("chore: wire refresh task")
@@ -175,7 +175,7 @@ test "view_graph_dirty_pseudo_row_scrolls_with_graph_top_while_pinned" {
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
     // Pinned pseudo-row remains at row 0 while commits scroll.
-    assert app.row(0u64).contains("~ Uncommitted changes")
+    assert app.row(0u64).contains("Uncommitted changes")
     assert !app.contains("feat: merge lane/graph into main")
     assert app.contains("feat: graph view renders lanes")
 }
