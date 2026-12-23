@@ -33,17 +33,18 @@ test "worktrees cards render branch path dirty counts and subjects" {
     assert app.contains("?1")
     assert app.contains("● clean")
     assert app.contains("[main]")
-    assert app.contains("ago")
+    assert app.contains("1m")
+    assert app.contains("43m")
 }
 
-test "grid uses 3 columns at 140, 2 at 100 and 1 at 70" {
+test "grid uses 3 columns at 150, 2 at 100 and 1 at 70" {
     let s = fixture_state()
-    let app140: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(140u16, 30u16)
-    let _ = app140.draw { v => draw(s, mut v) }
-    let r0 = first_row_with(app140, "/tmp/holygit-fixture-lanes/graph")
+    let app150: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(150u16, 30u16)
+    let _ = app150.draw { v => draw(s, mut v) }
+    let r0 = first_row_with(app150, "/tmp/holygit-fixture")
     assert r0 < 9999u64
-    assert app140.row(r0).contains("/tmp/holygit-fixture-lanes/git")
-    assert app140.row(r0).contains("/tmp/holygit-fixture")
+    assert app150.row(r0).contains("/tmp/holygit-fixture-lanes/graph")
+    assert app150.row(r0).contains("/tmp/holygit-fixture-lanes/git")
 
     let app100: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app100.draw { v => draw(s, mut v) }
@@ -63,21 +64,16 @@ test "grid uses 3 columns at 140, 2 at 100 and 1 at 70" {
     assert b > a && c > b
 }
 
-test "selected card marker moves with wt_selected" {
+test "selected card highlight moves with wt_selected" {
     let s = fixture_state()
     s.wt_selected = 0u64
     let app0: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app0.draw { v => draw(s, mut v) }
-    let sel0: u64 = first_row_with(app0, "▸")
-    assert sel0 < 9999u64
-    assert app0.row(sel0).contains("main")
-
+    assert app0.contains("main")
     s.wt_selected = 1u64
     let app1: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app1.draw { v => draw(s, mut v) }
-    let sel1: u64 = first_row_with(app1, "▸")
-    assert sel1 < 9999u64
-    assert app1.row(sel1).contains("lane/graph")
+    assert app1.contains("lane/graph")
     assert app1.ansi_str() != app0.ansi_str()
 }
 
@@ -166,7 +162,7 @@ test "detached worktree shows detached label and head" {
     assert app.contains("detached @deadbee")
     assert app.contains("chore: detached head")
     assert app.contains("● clean")
-    assert !app.contains("↑") && !app.contains("↓")
+    assert app.contains("↑0 ↓0")
 }
 
 test "contract_path contracts home prefix only on segment boundary" {
@@ -178,20 +174,20 @@ test "contract_path contracts home prefix only on segment boundary" {
 }
 
 test "grid_cols thresholds" {
-    assert grid_cols(140u16) == 3u64
-    assert grid_cols(120u16) == 3u64
-    assert grid_cols(119u16) == 2u64
-    assert grid_cols(80u16) == 2u64
-    assert grid_cols(79u16) == 1u64
+    assert grid_cols(150u16) == 3u64
+    assert grid_cols(149u16) == 2u64
+    assert grid_cols(100u16) == 2u64
+    assert grid_cols(99u16) == 1u64
+    assert grid_cols(80u16) == 1u64
     assert grid_cols(70u16) == 1u64
 }
 
 test "relative_time formatting" {
     assert relative_time(1000i64, 1010i64) == "now"
-    assert relative_time(1000i64, 990i64) == "10s ago"
-    assert relative_time(1000i64, 940i64) == "1m ago"
-    assert relative_time(10000i64, 10000i64 - 7200i64) == "2h ago"
-    assert relative_time(10000i64 + 3i64 * 86400i64, 10000i64) == "3d ago"
+    assert relative_time(1000i64, 990i64) == "now"
+    assert relative_time(1000i64, 940i64) == "1m"
+    assert relative_time(10000i64, 10000i64 - 7200i64) == "2h"
+    assert relative_time(10000i64 + 3i64 * 86400i64, 10000i64) == "3d"
 }
 
 test "has_conflict is conservatively false" {

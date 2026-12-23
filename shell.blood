@@ -292,8 +292,8 @@ pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Proces
     let prev_view = s.view
     let prev_diff_hash = s.diff_hash.clone()
     let prev_diff_scroll = s.diff_scroll
-    let prev_wt_branch = match selected_wt(s) {
-        Option.Some { value } => value.branch.clone(),
+    let prev_wt_path = match selected_wt(s) {
+        Option.Some { value } => value.path.clone(),
         Option.None => "",
     }
 
@@ -363,11 +363,11 @@ pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Proces
     s.pending_refresh = false
     s.new_count = appeared
 
-    // Worktree selection by branch, else clamp.
+    // Worktree selection by path, else clamp.
     let wt_found = false
-    if prev_wt_branch.len() > 0 {
+    if prev_wt_path.len() > 0 {
         for i in 0..s.worktrees.len() {
-            if s.worktrees[i].branch == prev_wt_branch {
+            if s.worktrees[i].path == prev_wt_path {
                 s.wt_selected = i
                 wt_found = true
                 break
@@ -755,6 +755,10 @@ priv fn on_graph_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action 
         let _ = reload_preserving(mut s)
         return .Redraw
     }
+    if tui.matches_chord(tui.chord('b', 0), ev) {
+        s.show_merged_labels = !s.show_merged_labels
+        return .Redraw
+    }
     .None
 }
 
@@ -850,7 +854,7 @@ priv fn on_worktrees_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Act
                     return .Redraw
                 }
                 if wt.locked {
-                    s.status = "Worktree is locked — unlock it first"
+                    s.status = "Worktree is locked - unlock it first"
                     s.status_error = true
                     return .Redraw
                 }
@@ -979,17 +983,60 @@ pub fn on_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs {
 // Drawing
 // ---------------------------------------------------------------------------
 
+priv fn current_dirty(s: holygit.AppState) -> str {
+    let found = false
+    let w: holygit.WorktreeInfo = holygit.WorktreeInfo { branch: "".clone(), path: "".clone() }
+    for i in 0..s.worktrees.len() {
+        if s.worktrees[i].path == s.repo {
+            w = s.worktrees[i].clone()
+            found = true
+            break
+        }
+    }
+    if !found {
+        for i in 0..s.worktrees.len() {
+            if s.worktrees[i].is_main {
+                w = s.worktrees[i].clone()
+                found = true
+                break
+            }
+        }
+    }
+    if !found { return "".clone() }
+    holygit.view_graph.dirty_counts(w)
+}
+
+priv fn fit_hints(avail: u64) -> str {
+    let h1 = "? help  Tab views  b labels  q quit"
+    if h1.len() <= avail { return h1 }
+    let h2 = "? help  Tab views  q quit"
+    if h2.len() <= avail { return h2 }
+    let h3 = "? help  q quit"
+    if h3.len() <= avail { return h3 }
+    let h4 = "q quit"
+    if h4.len() <= avail { return h4 }
+    "".clone()
+}
+
 fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let base = v.theme()
     let th = holygit.Theme.from_tui(base)
-    let vw = v.width()
+    let vw = v.width().to_u64()
     let repo_name = if s.repo_name.len() > 0 { s.repo_name.clone() } else { s.repo.clone() }
     let branch = if s.branch.len() > 0 { s.branch.clone() } else { "-".clone() }
+    let dirty = current_dirty(s)
+    let counts = "↑${s.ahead} ↓${s.behind}"
+    let left_len = repo_name.len() + 1u64 + branch.len() + 1u64 + counts.len() +
+        (if dirty.len() > 0u64 { dirty.len() + 1u64 } else { 0u64 })
+    let avail = if vw > left_len + 4u64 { vw - left_len - 4u64 } else { 0u64 }
+    let hints = fit_hints(avail)
     v.row_keyed("status", width: .Fill, height: .fixed(1), gap: 1, background: base.raised, padding: .x(1)) { v =>
-        v.text("holyGit", foreground: th.accent, bold: true)
         v.text(repo_name, foreground: th.accent, bold: true)
         v.text(branch, foreground: th.fg, bold: true)
-        v.text("↑${s.ahead} ↓${s.behind}", foreground: th.dim, dim: true)
+        v.text(counts, foreground: th.dim, dim: true)
+        if dirty.len() > 0u64 {
+            v.text(dirty, foreground: th.yellow)
+        }
         if s.filter.len() > 0 {
             v.text("filter: ${s.filter}", foreground: th.yellow)
         }
@@ -1000,8 +1047,8 @@ fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
             v.text(s.status, foreground: if s.status_error { th.red } else { th.green })
         }
         v.spacer(.Fill, .fixed(1))
-        if vw >= 68u16 {
-            v.text("? help  Tab views  q quit", foreground: th.dim, dim: true)
+        if hints.len() > 0u64 {
+            v.text(hints, foreground: th.dim, dim: true)
         }
     }
 }
@@ -1023,6 +1070,7 @@ priv fn help_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
         v.text("u           undo last holyGit action")
         v.text("y           copy hash / copy path")
         v.text("Tab         graph <-> worktrees")
+        v.text("b           show merged branch labels")
         v.text("R           refresh")
         v.text("q           quit")
         v.text("Worktrees")

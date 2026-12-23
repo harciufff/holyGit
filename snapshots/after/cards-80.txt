@@ -1,0 +1,24 @@
+Worktrees  Enter filter graph | d remove | p prune | L lock
+
+╭─ main ─────────────────────────────────────────────────────────────── [main] ╮
+│ ~/Work/holyGit                                                               │
+│ S1 M3 ?2                                                               ↑0 ↓0 │
+│ feat: wire fuzzy search now                                              now │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ lane/watch ─────────────────────────────────────────────────────────── [wt] ╮
+│ ~/Work/holyGit-lanes/watch                                                   │
+│ ● clean                                                        ↑2 ↓0 vs main │
+│ feat: live refresh watcher                                                4m │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+ holyGit main ↑0 ↓0 S1 M3 ?2                ? help  Tab views  b labels  q quit

@@ -1,4 +1,4 @@
-/// Worktrees view: adaptive grid of branch cards with lane-colored accents.
+/// Worktrees view: adaptive grid of branch cards with lane-colored accents and rounded borders.
 namespace holygit.view_worktrees
 
 /// Stable lane palette index derived from a branch name (pure, no allocation).
@@ -12,8 +12,16 @@ priv fn lane_index(branch: str) -> u64 {
 }
 
 /// Grid column count for a terminal of `width` cells.
+/// 3 columns at >=150, 2 at >=100, else 1; never narrower than 38 cells per card.
 pub fn grid_cols(width: u16) -> u64 {
-    if width >= 120u16 { 3u64 } else if width >= 80u16 { 2u64 } else { 1u64 }
+    let cols = if width >= 150u16 { 3u64 } else if width >= 100u16 { 2u64 } else { 1u64 }
+    let w = width.to_u64()
+    while cols > 1u64 {
+        let cw = (w - 2u64 * (cols - 1u64)) / cols
+        if cw >= 38u64 { return cols }
+        cols -= 1u64
+    }
+    1u64
 }
 
 /// Contract `$HOME` in `path` to `~`. Pure and testable.
@@ -43,16 +51,15 @@ priv fn display_home(path: str) -> str {
     if i > start { path[0..i].clone() } else { "".clone() }
 }
 
-/// Human relative time from `now_secs` to commit timestamp `ts`.
+/// Compact human relative time from `now_secs` to commit timestamp `ts`.
 pub fn relative_time(now_secs: i64, ts: i64) -> str {
     let d: i64 = now_secs - ts
-    if d < 0i64 { return "now".clone() }
-    if d < 60i64 { return "${d}s ago" }
-    if d < 3600i64 { return "${d / 60i64}m ago" }
-    if d < 86400i64 { return "${d / 3600i64}h ago" }
-    if d < 2592000i64 { return "${d / 86400i64}d ago" }
-    if d < 31536000i64 { return "${d / 2592000i64}mo ago" }
-    "${d / 31536000i64}y ago"
+    if d < 60i64 { return "now".clone() }
+    if d < 3600i64 { return "${d / 60i64}m" }
+    if d < 86400i64 { return "${d / 3600i64}h" }
+    if d < 2592000i64 { return "${d / 86400i64}d" }
+    if d < 31536000i64 { return "${d / 2592000i64}mo" }
+    "${d / 31536000i64}y"
 }
 
 /// Worktrees in display order: main first, then most recently active.
@@ -88,25 +95,169 @@ priv fn is_detached_label(w: holygit.WorktreeInfo) -> str {
     "detached @${short}"
 }
 
+/// Display cells for UTF-8 text where every non-ASCII glyph in our UI is single-width.
+pub fn cells(s: str) -> u64 {
+    let n = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if (b & 0xC0u8) != 0x80u8 { n += 1u64 }
+        i += 1u64
+    }
+    n
+}
+
+pub fn clip_ellipsis(s: str, max_bytes: u64) -> str {
+    if max_bytes == 0u64 { return "".clone() }
+    if s.len() <= max_bytes { return s.clone() }
+    if max_bytes == 1u64 { return "…".clone() }
+    let cut = std.text.floor_char_boundary(s, max_bytes - 1u64)
+    let out = s[0..cut].clone()
+    out.push("…")
+    out
+}
+
+priv fn repeat_glyph(g: str, n: u64) -> str {
+    let out = "".clone()
+    let i = 0u64
+    while i < n {
+        std.text.push(mut out, g)
+        i += 1u64
+    }
+    out
+}
+
+priv fn pad_spaces(mut v: tui.View<holygit.Msg>, n: u64) {
+    let i = 0u64
+    while i < n {
+        v.span(" ", tui.Style {})
+        i += 1u64
+    }
+}
+
+/// Length of the state counts text (e.g. `S1 M2 ?3 U1`).
+priv fn state_len(w: holygit.WorktreeInfo) -> u64 {
+    if all_zero(w) { return 7u64 } // "● clean"
+    let n = 0u64
+    let parts = 0u64
+    if w.staged > 0u64 { n += 1u64 + "${w.staged}".len() }
+    if w.unstaged > 0u64 { n += 1u64 + "${w.unstaged}".len() }
+    if w.untracked > 0u64 { n += 1u64 + "${w.untracked}".len() }
+    if w.conflicted > 0u64 { n += 1u64 + "${w.conflicted}".len() }
+    if w.staged > 0u64 { parts += 1u64 }
+    if w.unstaged > 0u64 { parts += 1u64 }
+    if w.untracked > 0u64 { parts += 1u64 }
+    if w.conflicted > 0u64 { parts += 1u64 }
+    if parts > 0u64 { n += parts - 1u64 }
+    n
+}
+
+priv fn extras_len(w: holygit.WorktreeInfo) -> u64 {
+    let n = 0u64
+    if w.locked { n += 1u64 + 8u64 + if w.locked_reason.len() > 0u64 { 1u64 + w.locked_reason.len() } else { 0u64 } }
+    if w.prunable { n += 1u64 + 10u64 + if w.prunable_reason.len() > 0u64 { 1u64 + w.prunable_reason.len() } else { 0u64 } }
+    if w.bare { n += 1u64 + 6u64 }
+    if w.upstream_gone { n += 1u64 + 13u64 }
+    n
+}
+
+priv fn draw_state(mut v: tui.View<holygit.Msg>, w: holygit.WorktreeInfo, th: tui.Theme) {
+    let green = th.ok.foreground
+    let yellow = th.warn.foreground
+    let red = th.danger.foreground
+    let dim = th.quiet.foreground
+    if all_zero(w) {
+        v.span("● clean", tui.Style { foreground: green, dim: true })
+    } else {
+        let first = true
+        if w.staged > 0u64 {
+            v.span("S${w.staged}", tui.Style { foreground: green })
+            first = false
+        }
+        if w.unstaged > 0u64 {
+            if !first { v.span(" ", tui.Style {}) }
+            v.span("M${w.unstaged}", tui.Style { foreground: yellow })
+            first = false
+        }
+        if w.untracked > 0u64 {
+            if !first { v.span(" ", tui.Style {}) }
+            v.span("?${w.untracked}", tui.Style { foreground: dim, dim: true })
+            first = false
+        }
+        if w.conflicted > 0u64 {
+            if !first { v.span(" ", tui.Style {}) }
+            v.span("U${w.conflicted}", tui.Style { foreground: red, bold: true })
+        }
+    }
+}
+
+priv fn draw_extras(mut v: tui.View<holygit.Msg>, w: holygit.WorktreeInfo, th: tui.Theme) {
+    let yellow = th.warn.foreground
+    let red = th.danger.foreground
+    let dim = th.quiet.foreground
+    if w.locked {
+        v.span(" ", tui.Style {})
+        v.span("[locked]", tui.Style { foreground: yellow, bold: true })
+        if w.locked_reason.len() > 0u64 {
+            v.span(" ", tui.Style {})
+            v.span(w.locked_reason, tui.Style { foreground: dim, dim: true })
+        }
+    }
+    if w.prunable {
+        v.span(" ", tui.Style {})
+        v.span("[prunable]", tui.Style { foreground: red, bold: true })
+        if w.prunable_reason.len() > 0u64 {
+            v.span(" ", tui.Style {})
+            v.span(w.prunable_reason, tui.Style { foreground: dim, dim: true })
+        }
+    }
+    if w.bare {
+        v.span(" ", tui.Style {})
+        v.span("[bare]", tui.Style { foreground: dim, bold: true })
+    }
+    if w.upstream_gone {
+        v.span(" ", tui.Style {})
+        v.span("upstream gone", tui.Style { foreground: yellow, dim: true })
+    }
+}
+
+priv fn arrows_text(w: holygit.WorktreeInfo, with_vs: bool) -> str {
+    let out = "↑${w.ahead} ↓${w.behind}".clone()
+    if with_vs { out.push(" vs main") }
+    out
+}
+
+priv fn draw_arrows(mut v: tui.View<holygit.Msg>, w: holygit.WorktreeInfo, with_vs: bool, th: tui.Theme) {
+    let green = th.ok.foreground
+    let yellow = th.warn.foreground
+    let dim = th.quiet.foreground
+    v.span("↑${w.ahead}", tui.Style { foreground: green, bold: true })
+    v.span(" ", tui.Style {})
+    v.span("↓${w.behind}", tui.Style { foreground: yellow, bold: true })
+    if with_vs {
+        v.span(" vs main", tui.Style { foreground: dim, dim: true })
+    }
+}
+
 priv fn draw_card(
     s: holygit.AppState,
     w: holygit.WorktreeInfo,
     selected: bool,
     now_secs: i64,
     rank: u64,
+    card_w: u64,
+    row_h: u64,
+    has_conflict: bool,
     mut v: tui.View<holygit.Msg>,
 ) {
     let th = v.theme()
     let fg = th.text.foreground
     let dim = th.quiet.foreground
     let accent = th.accent.foreground
-    let green = th.ok.foreground
-    let yellow = th.warn.foreground
     let red = th.danger.foreground
     let branch_src: str = if w.branch.len() > 0u64 { w.branch.clone() } else { w.head.clone() }
     let lc: tui.Color = holygit.lane_color(lane_index(branch_src))
-    let bg: tui.Color = if selected { th.selected } else { th.raised }
-    let bc: tui.Color = if selected { lc } else { th.border }
+    let bc: tui.Color = if selected { accent } else { th.border }
     let label: str = if w.detached {
         is_detached_label(w)
     } else if w.bare {
@@ -116,109 +267,108 @@ priv fn draw_card(
     } else {
         "(detached)".clone()
     }
+    let badge = if w.is_main { "[main]" } else { "[wt]" }
     let path_text = contract_path(w.path, display_home(w.path))
     let rel = relative_time(now_secs, w.last_time)
-    let wl = holygit.conflicts.warning_label(w, s.worktrees)
+    let warning = if has_conflict { holygit.conflicts.warning_label(w, s.worktrees) } else { "".clone() }
+    let content_w = if card_w > 4u64 { card_w - 4u64 } else { 1u64 }
 
-    v.indexed(rank) { v =>
-        tui.kit.card(mut v, "wt-card",
-            width: .Fill,
-            height: .fixed(9u16),
-            background: bg,
-            border: .Rounded,
-            border_color: bc,
-            padding: .x(1),
-            selected: selected) { v =>
-            v.row_keyed("body", width: .Fill, height: .Fill, gap: 1) { v =>
-                // Left lane-color accent strip.
-                v.col_keyed("strip", width: .fixed(1), height: .Fill, background: lc) { v =>
-                    let _ = v
+    v.col_keyed("wt-card-${rank}", width: .fixed(card_w.to_u16()), height: .fixed(row_h.to_u16())) { mut v =>
+        // Top border with title on the left and badge on the right.
+        let title_max = if card_w > 12u64 + badge.len() { card_w - 12u64 - badge.len() } else { 1u64 }
+        let title = clip_ellipsis(label, title_max)
+        let fixed_left = 4u64 + title.len()
+        let suffix_len = badge.len() + 3u64
+        let dash_n = if card_w > fixed_left + suffix_len { card_w - fixed_left - suffix_len } else { 1u64 }
+        v.row_keyed("top", width: .fixed(card_w.to_u16()), height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("╭─ ", tui.Style { foreground: bc })
+                v.span(title, tui.Style { foreground: lc, bold: true })
+                v.span(" ", tui.Style { foreground: bc })
+                v.span(repeat_glyph("─", dash_n), tui.Style { foreground: bc })
+                v.span(" ", tui.Style { foreground: bc })
+                v.span(badge, tui.Style { foreground: if selected { accent } else { lc }, bold: true })
+                v.span(" ╮", tui.Style { foreground: bc })
+            }
+        }
+
+        // Path line.
+        let path_c = clip_ellipsis(path_text, content_w)
+        v.row_keyed("path", width: .fixed(card_w.to_u16()), height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("│ ", tui.Style { foreground: bc })
+                v.span(path_c, tui.Style { foreground: dim, dim: true })
+                pad_spaces(mut v, content_w - cells(path_c))
+                v.span(" │", tui.Style { foreground: bc })
+            }
+        }
+
+        // State + arrows.
+        let extras_n = extras_len(w)
+        let left_n = state_len(w) + extras_n
+        let with_vs = !w.is_main
+        let right_a = arrows_text(w, with_vs)
+        let right_b = arrows_text(w, false)
+        let right = if left_n + 1u64 + cells(right_a) <= content_w { right_a } else { right_b }
+        let right_n = cells(right)
+        let gap = if left_n + right_n < content_w { content_w - left_n - right_n } else { 0u64 }
+        let use_vs = with_vs && cells(right) == cells(right_a)
+        v.row_keyed("state", width: .fixed(card_w.to_u16()), height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("│ ", tui.Style { foreground: bc })
+                draw_state(mut v, w, th)
+                draw_extras(mut v, w, th)
+                pad_spaces(mut v, gap)
+                draw_arrows(mut v, w, use_vs, th)
+                v.span(" │", tui.Style { foreground: bc })
+            }
+        }
+
+        // Subject + age.
+        let age = if show_age(w) { rel.clone() } else { "".clone() }
+        let age_n = cells(age)
+        let subj_max = if content_w > age_n + 1u64 { content_w - age_n - 1u64 } else { 1u64 }
+        let subj = clip_ellipsis(w.last_subject, subj_max)
+        let gap2 = if cells(subj) + age_n < content_w { content_w - cells(subj) - age_n } else { 0u64 }
+        v.row_keyed("subject", width: .fixed(card_w.to_u16()), height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("│ ", tui.Style { foreground: bc })
+                v.span(subj, tui.Style { foreground: fg, bold: selected })
+                pad_spaces(mut v, gap2)
+                if age_n > 0u64 {
+                    v.span(age, tui.Style { foreground: dim, dim: true })
                 }
-                v.col_keyed("content", width: .Fill, height: .Fill) { v =>
-                    v.row_keyed("head", width: .Fill, gap: 1) { v =>
-                        if selected {
-                            v.text("▸", foreground: lc, bold: true)
-                        } else {
-                            v.text(" ", foreground: dim)
-                        }
-                        v.text(label, foreground: lc, bold: true)
-                    }
-                    v.text(path_text, foreground: dim, dim: true, width: .Fill)
+                v.span(" │", tui.Style { foreground: bc })
+            }
+        }
 
-                    v.row_keyed("state", width: .Fill, gap: 1) { v =>
-                        if all_zero(w) {
-                            v.text("● clean", foreground: green, dim: true)
-                        } else {
-                            v.rich { v =>
-                                let first = true
-                                if w.staged > 0u64 {
-                                    v.span("S${w.staged}", tui.Style { foreground: green, dim: true })
-                                    first = false
-                                }
-                                if w.unstaged > 0u64 {
-                                    if !first { v.span(" ", tui.Style {}) }
-                                    v.span("M${w.unstaged}", tui.Style { foreground: yellow })
-                                    first = false
-                                }
-                                if w.untracked > 0u64 {
-                                    if !first { v.span(" ", tui.Style {}) }
-                                    v.span("?${w.untracked}", tui.Style { foreground: red })
-                                    first = false
-                                }
-                                if w.conflicted > 0u64 {
-                                    if !first { v.span(" ", tui.Style {}) }
-                                    v.span("U${w.conflicted}", tui.Style { foreground: red, bold: true })
-                                }
-                            }
-                        }
-                        if w.ahead > 0u64 || w.behind > 0u64 {
-                            v.rich { v =>
-                                if w.ahead > 0u64 {
-                                    v.span("↑${w.ahead}", tui.Style { foreground: green, bold: true })
-                                }
-                                if w.ahead > 0u64 && w.behind > 0u64 {
-                                    v.span(" ", tui.Style {})
-                                }
-                                if w.behind > 0u64 {
-                                    v.span("↓${w.behind}", tui.Style { foreground: yellow, bold: true })
-                                }
-                            }
-                        }
-                        if w.upstream_gone {
-                            v.text("upstream gone", foreground: yellow, dim: true)
-                        }
-                    }
-
-                    v.text(w.last_subject, foreground: fg, bold: selected, width: .Fill)
-
-                    v.row_keyed("badges", width: .Fill, gap: 1) { v =>
-                        v.text(rel, foreground: dim, dim: true)
-                        if w.is_main {
-                            v.text("[main]", foreground: accent, bold: true)
-                        }
-                        if w.locked {
-                            v.text("[locked]", foreground: yellow, bold: true)
-                            if w.locked_reason.len() > 0u64 {
-                                v.text(w.locked_reason, foreground: dim, dim: true)
-                            }
-                        }
-                        if w.prunable {
-                            v.text("[prunable]", foreground: red, bold: true)
-                            if w.prunable_reason.len() > 0u64 {
-                                v.text(w.prunable_reason, foreground: dim, dim: true)
-                            }
-                        }
-                        if w.bare {
-                            v.text("[bare]", foreground: dim, bold: true)
-                        }
-                    }
-                    if wl.len() > 0u64 {
-                        v.text(wl, foreground: red, bold: true, width: .Fill)
-                    }
+        if has_conflict && row_h >= 6u64 {
+            let warn = if warning.len() > 0u64 { "! ${warning}" } else { "".clone() }
+            let wc = clip_ellipsis(warn, content_w)
+            v.row_keyed("warn", width: .fixed(card_w.to_u16()), height: .fixed(1)) { mut v =>
+                v.rich { mut v =>
+                    v.span("│ ", tui.Style { foreground: bc })
+                    v.span(wc, tui.Style { foreground: red, bold: true })
+                    pad_spaces(mut v, content_w - cells(wc))
+                    v.span(" │", tui.Style { foreground: bc })
                 }
             }
         }
+
+        // Bottom border.
+        let bottom_n = if card_w > 2u64 { card_w - 2u64 } else { 0u64 }
+        v.row_keyed("bottom", width: .fixed(card_w.to_u16()), height: .fixed(1)) { mut v =>
+            v.rich { mut v =>
+                v.span("╰", tui.Style { foreground: bc })
+                v.span(repeat_glyph("─", bottom_n), tui.Style { foreground: bc })
+                v.span("╯", tui.Style { foreground: bc })
+            }
+        }
     }
+}
+
+priv fn show_age(w: holygit.WorktreeInfo) -> bool {
+    w.last_time > 0i64
 }
 
 pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
@@ -229,32 +379,43 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let cols: u64 = grid_cols(vw)
     let now_secs: i64 = (v.now() / 1_000_000_000u64).to_i64()
     let ordered: Vec<holygit.WorktreeInfo> = sorted_worktrees(s.worktrees)
+    let total_w = vw.to_u64()
+    let card_w: u64 = if cols > 1u64 { (total_w - 2u64 * (cols - 1u64)) / cols } else { total_w }
 
-    v.col_keyed("root", width: .Fill, height: .Fill, gap: 1) { v =>
-        v.row_keyed("header", width: .Fill, gap: 2) { v =>
+    v.col_keyed("root", width: .Fill, height: .Fill, gap: 1) { mut v =>
+        v.row_keyed("header", width: .Fill, gap: 2) { mut v =>
             v.text("Worktrees", foreground: title_fg, bold: true)
-            v.text("Enter filter graph · d remove · p prune · L lock", foreground: dim, dim: true)
+            v.text("Enter filter graph | d remove | p prune | L lock", foreground: dim, dim: true)
         }
 
         if ordered.len() == 0u64 {
-            v.col_keyed("empty", width: .Fill, height: .Fill, gap: 1, align: .Center, justify: .Center) { v =>
+            v.col_keyed("empty", width: .Fill, height: .Fill, gap: 1, align: .Center, justify: .Center) { mut v =>
                 v.text("No worktrees", foreground: title_fg, bold: true, align: .Center)
-                v.text("Tab back to graph · ? for keys", foreground: dim, dim: true, align: .Center)
+                v.text("Tab back to graph | ? for keys", foreground: dim, dim: true, align: .Center)
             }
         } else {
-            v.scroll("wt_grid", width: .Fill, height: .Fill, gap: 1) { v =>
+            v.scroll("wt_grid", width: .Fill, height: .Fill, gap: 1) { mut v =>
                 let n = ordered.len()
                 let nrows = (n + cols - 1u64) / cols
                 for r in 0..nrows {
-                    v.row_keyed("wt-row-${r}", width: .Fill, gap: 1) { v =>
+                    let row_has_conflict = false
+                    for c in 0..cols {
+                        let rank = r * cols + c
+                        if rank < n {
+                            let wl = holygit.conflicts.warning_label(ordered[rank], s.worktrees)
+                            if wl.len() > 0u64 { row_has_conflict = true }
+                        }
+                    }
+                    let row_h: u64 = if row_has_conflict { 6u64 } else { 5u64 }
+                    v.row_keyed("wt-row-${r}", width: .Fill, gap: 2) { mut v =>
                         for c in 0..cols {
                             let rank = r * cols + c
                             if rank < n {
                                 let w = ordered[rank]
                                 let sel: bool = rank == s.wt_selected
-                                draw_card(s, w, sel, now_secs, rank, mut v)
+                                draw_card(s, w, sel, now_secs, rank, card_w, row_h, row_has_conflict, mut v)
                             } else {
-                                v.col_keyed("pad-${r}-${c}", width: .Fill, height: .fixed(9u16)) { v =>
+                                v.col_keyed("pad-${r}-${c}", width: .fixed(card_w.to_u16()), height: .fixed(row_h.to_u16())) { mut v =>
                                     let _ = v
                                 }
                             }

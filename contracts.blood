@@ -185,6 +185,8 @@ pub struct AppState {
     pub cd_path: str = "",
     /// Selected graph row is the uncommitted-changes pseudo-row.
     pub dirty_selected: bool = false,
+    /// Whether merged branch labels are shown on the graph (`b` toggles).
+    pub show_merged_labels: bool = false,
 }
 
 pub fn AppState.new(repo: str) -> AppState {

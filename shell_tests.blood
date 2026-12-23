@@ -323,12 +323,17 @@ test "shell parse_cli handles repo path and --no-watch" {
 // Worktrees view interactions
 // ---------------------------------------------------------------------------
 
-test "shell status bar prefixes app name holyGit" {
+test "shell status bar shows repo name once, no app name, hints intact at 80" {
     let s = mk_state()
     let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
     app.draw { mut v => draw(s, mut v) }
-    assert app.contains("holyGit")
-    assert app.contains("holygit-fixture")
+    let status = app.row(23u64)
+    assert status.contains("holygit-fixture")
+    assert !status.contains("holyGit")
+    assert status.contains("main")
+    assert status.contains("↑1 ↓0")
+    assert status.contains("q quit")
+    assert status.contains("b labels")
 }
 
 test "shell help overlay lists worktrees keys" {

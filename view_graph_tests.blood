@@ -33,19 +33,19 @@ test "view_graph_draws_subjects_hashes_and_chips" {
     // short hashes
     assert app.contains("a1b2c3d")
     assert app.contains("e5f6a1b")
-    // ref chips
+    // ref chips: merged labels hidden by default (main stays)
     assert app.contains("[main]")
-    assert app.contains("[origin/main]")
-    assert app.contains("[lane/graph]")
+    assert !app.contains("[origin/main]")
+    assert !app.contains("[lane/graph]")
     // author and relative times (baseline is newest commit 1766500000)
     assert app.contains("harjeet")
     assert app.contains("agent")
     assert app.contains("now")
     assert app.contains("2h")
-    // graph glyphs: lane rail appears on the merge row (row 1)
-    assert app.row(0u64).contains("•")
+    // graph glyphs: merge commit is a ring, normal commits are filled circles
+    assert app.row(0u64).contains("●")
     assert !app.row(0u64).contains("│")
-    assert app.row(1u64).contains("•")
+    assert app.row(1u64).contains("○")
     assert app.row(1u64).contains("│")
 }
 
@@ -105,7 +105,8 @@ test "view_graph_empty_commits_draws_nothing" {
     let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
     assert !app.contains("feat:")
-    assert !app.contains("•")
+    assert !app.contains("●")
+    assert !app.contains("○")
 }
 
 priv fn fixture_state_with_worktrees() -> holygit.AppState {
@@ -118,12 +119,13 @@ test "view_graph_worktree_marker_for_linked_branch_only" {
     let s = fixture_state_with_worktrees()
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    // Linked (non-main) worktree branches carry the house marker.
-    assert app.contains("[lane/graph ⌂]")
-    assert app.contains("[lane/git ⌂]")
+    // Linked (non-main) worktree branches carry the ASCII wt marker.
+    assert app.contains("[lane/graph wt]")
+    assert app.contains("[lane/git wt]")
     // Main worktree branch stays plain.
     assert app.contains("[main]")
-    assert !app.contains("[main ⌂]")
+    assert !app.contains("[main wt]")
+    assert !app.contains("⌂")
     // The branch row still shows the full ref name and subject.
     assert app.contains("fix: lane colors stable per branch")
 }
@@ -132,12 +134,12 @@ test "view_graph_dirty_pseudo_row_appears_with_counts" {
     let s = fixture_state_with_worktrees()
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app.contains("▸ Uncommitted changes")
+    assert app.contains("~ Uncommitted changes")
     // Main fixture worktree has 0 staged, 2 unstaged, 1 untracked.
     assert app.contains("M2 ?1")
     assert !app.contains("S0")
     // Pinned above the first commit row.
-    assert app.row(0u64).contains("▸ Uncommitted changes")
+    assert app.row(0u64).contains("~ Uncommitted changes")
     assert app.row(1u64).contains("feat: merge lane/graph into main")
 }
 
@@ -158,7 +160,7 @@ test "view_graph_pseudo_row_keeps_commit_selection" {
     s.selected = 1u64
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
-    assert app.contains("▸ Uncommitted changes")
+    assert app.contains("~ Uncommitted changes")
     // Selected commit index 1 sits below the pinned pseudo-row.
     assert app.row(1u64).contains("feat: merge lane/graph into main")
     assert app.row(2u64).contains("chore: wire refresh task")
@@ -173,7 +175,7 @@ test "view_graph_dirty_pseudo_row_scrolls_with_graph_top_while_pinned" {
     let app = tui.TestApp.new<holygit.Msg>(120u16, 24u16)
     app.draw { mut v => holygit.view_graph.draw(s, mut v) }
     // Pinned pseudo-row remains at row 0 while commits scroll.
-    assert app.row(0u64).contains("▸ Uncommitted changes")
+    assert app.row(0u64).contains("~ Uncommitted changes")
     assert !app.contains("feat: merge lane/graph into main")
     assert app.contains("feat: graph view renders lanes")
 }

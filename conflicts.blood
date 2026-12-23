@@ -60,7 +60,7 @@ pub fn warning_label(wt: holygit.WorktreeInfo, all: Vec<holygit.WorktreeInfo>) -
     }
     if others.len() == 0u64 { return "".clone() }
     let count = shared.len()
-    let prefix: str = "⚠ "
+    let prefix: str = ""
     std.text.push_u64(mut prefix, count)
     if count == 1u64 {
         std.text.push(mut prefix, " file also dirty in ")
@@ -96,7 +96,7 @@ pub fn warning_lines(all: Vec<holygit.WorktreeInfo>) -> Vec<str> {
                     let ov = overlap_files(a, b)
                     if ov.len() > 0u64 {
                         let head: str = a.branch.clone()
-                        std.text.push(mut head, " ↔ ")
+                        std.text.push(mut head, " <-> ")
                         std.text.push(mut head, b.branch.clone())
                         std.text.push(mut head, ": ")
                         std.text.push_u64(mut head, ov.len())

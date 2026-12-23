@@ -1,0 +1,24 @@
+Worktrees  Enter filter graph · d remove · p prune · L lock
+
+╭──────────────────────────────────────╮ ╭─────────────────────────────────────╮ ╭─────────────────────────────────────╮
+│   ▸ main                             │ │     lane/graph                      │ │     lane/git                        │
+│   /tmp/holygit-fixture               │ │   /tmp/holygit-fixture-lanes/graph  │ │   /tmp/holygit-fixture-lanes/git    │
+│   M2 ?1 ↑1                           │ │   S1 ↑3 ↓1                          │ │   ● clean ↓2                        │
+│   feat: merge lane/graph into main   │ │   fix: lane colors stable per bran… │ │   docs: initial commit              │
+│   1m ago [main]                      │ │   43m ago                           │ │   2h ago                            │
+│   ⚠ 1 file also dirty in lane/graph  │ │   ⚠ 1 file also dirty in main       │ │                                     │
+│                                      │ │                                     │ │                                     │
+╰──────────────────────────────────────╯ ╰─────────────────────────────────────╯ ╰─────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+ holyGit holygit main ↑1 ↓0                                                                   ? help  Tab views  q quit

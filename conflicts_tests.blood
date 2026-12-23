@@ -80,7 +80,7 @@ test "warning_label_singular_and_plural" {
     let l1 = holygit.conflicts.warning_label(one[0], one)
     assert l1.contains("1 file")
     assert l1.contains("lane/watch")
-    assert l1.contains("⚠")
+    assert l1.contains("file also dirty")
 
     let two: Vec<holygit.WorktreeInfo> = Vec.new()
     two.push(wt("main", "/tmp/a", files(["a.blood".clone(), "b.blood".clone()])))
@@ -155,9 +155,9 @@ test "warning_lines_content_and_order" {
     let lines = holygit.conflicts.warning_lines(list)
     // pair (main, watch) then (main, git); watch/git don't overlap.
     assert lines.len() == 4u64
-    assert lines[0] == "main ↔ lane/watch: 1 shared file"
+    assert lines[0] == "main <-> lane/watch: 1 shared file"
     assert lines[1] == "  a.blood"
-    assert lines[2] == "main ↔ lane/git: 1 shared file"
+    assert lines[2] == "main <-> lane/git: 1 shared file"
     assert lines[3] == "  b.blood"
 }
 
@@ -167,7 +167,7 @@ test "warning_lines_plural_and_sorted_paths" {
     list.push(wt("lane/watch", "/tmp/b", files(["z.blood".clone(), "a.blood".clone()])))
     let lines = holygit.conflicts.warning_lines(list)
     assert lines.len() == 3u64
-    assert lines[0] == "main ↔ lane/watch: 2 shared files"
+    assert lines[0] == "main <-> lane/watch: 2 shared files"
     assert lines[1] == "  a.blood"
     assert lines[2] == "  z.blood"
 }
