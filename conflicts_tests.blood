@@ -1,0 +1,173 @@
+/// Lane D: same-file conflict warning tests.
+namespace holygit.conflicts_tests
+
+priv fn wt(branch: str, path: str, files: Vec<str>) -> holygit.WorktreeInfo {
+    holygit.WorktreeInfo {
+        branch: branch.clone(),
+        path: path.clone(),
+        dirty_files: files.clone(),
+    }
+}
+
+priv fn files(xs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for x in xs {
+        out.push(x.clone())
+    }
+    out
+}
+
+test "overlap_same_file_in_two_worktrees" {
+    let a = wt("main", "/tmp/a", files(["src/main.blood".clone(), "README.md".clone()]))
+    let b = wt("lane/watch", "/tmp/b", files(["src/main.blood".clone()]))
+    let ov = holygit.conflicts.overlap_files(a, b)
+    assert ov.len() == 1u64
+    assert ov[0] == "src/main.blood"
+}
+
+test "overlap_sorted_and_deduplicated" {
+    let a = wt("main", "/tmp/a", files(["z.txt".clone(), "a.txt".clone(), "a.txt".clone()]))
+    let b = wt("lane/watch", "/tmp/b", files(["z.txt".clone(), "a.txt".clone()]))
+    let ov = holygit.conflicts.overlap_files(a, b)
+    assert ov.len() == 2u64
+    assert ov[0] == "a.txt"
+    assert ov[1] == "z.txt"
+}
+
+test "overlap_normalizes_leading_dot_slash" {
+    let a = wt("main", "/tmp/a", files(["./src/a.blood".clone()]))
+    let b = wt("lane/watch", "/tmp/b", files(["src/a.blood".clone()]))
+    let ov = holygit.conflicts.overlap_files(a, b)
+    assert ov.len() == 1u64
+    assert ov[0] == "src/a.blood"
+}
+
+test "no_overlap_for_different_files" {
+    let a = wt("main", "/tmp/a", files(["a.txt".clone()]))
+    let b = wt("lane/watch", "/tmp/b", files(["b.txt".clone()]))
+    let ov = holygit.conflicts.overlap_files(a, b)
+    assert ov.len() == 0u64
+}
+
+test "clean_worktrees_never_overlap" {
+    let a = wt("main", "/tmp/a", files([]))
+    let b = wt("lane/watch", "/tmp/b", files(["src/a.blood".clone()]))
+    assert holygit.conflicts.overlap_files(a, b).len() == 0u64
+
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(wt("main", "/tmp/a", files([])))
+    list.push(wt("lane/watch", "/tmp/b", files(["src/a.blood".clone()])))
+    assert holygit.conflicts.warning_label(list[0], list).len() == 0u64
+    assert holygit.conflicts.warning_lines(list).len() == 0u64
+}
+
+test "ignored_files_absent_never_warn" {
+    // Ignored files are not present in dirty_files at all; an empty overlap
+    // must not produce a label or overlay line.
+    let a = wt("main", "/tmp/a", files(["src/main.blood".clone()]))
+    let b = wt("lane/watch", "/tmp/b", files([]))
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(a)
+    list.push(b)
+    assert holygit.conflicts.warning_label(list[0], list).len() == 0u64
+    assert holygit.conflicts.warning_lines(list).len() == 0u64
+}
+
+test "warning_label_singular_and_plural" {
+    let one: Vec<holygit.WorktreeInfo> = Vec.new()
+    one.push(wt("main", "/tmp/a", files(["src/main.blood".clone()])))
+    one.push(wt("lane/watch", "/tmp/b", files(["src/main.blood".clone()])))
+    let l1 = holygit.conflicts.warning_label(one[0], one)
+    assert l1.contains("1 file")
+    assert l1.contains("lane/watch")
+    assert l1.contains("⚠")
+
+    let two: Vec<holygit.WorktreeInfo> = Vec.new()
+    two.push(wt("main", "/tmp/a", files(["a.blood".clone(), "b.blood".clone()])))
+    two.push(wt("lane/watch", "/tmp/b", files(["a.blood".clone(), "b.blood".clone()])))
+    let l2 = holygit.conflicts.warning_label(two[0], two)
+    assert l2.contains("2 files")
+    assert l2.contains("lane/watch")
+    // Same conflict seen from the other worktree names the other branch.
+    let l3 = holygit.conflicts.warning_label(two[1], two)
+    assert l3.contains("main")
+}
+
+test "warning_label_empty_when_no_conflict" {
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(wt("main", "/tmp/a", files(["a.blood".clone()])))
+    list.push(wt("lane/watch", "/tmp/b", files(["b.blood".clone()])))
+    assert holygit.conflicts.warning_label(list[0], list).len() == 0u64
+    assert holygit.conflicts.warning_label(list[1], list).len() == 0u64
+}
+
+test "warning_label_skips_bare_and_prunable" {
+    let bare = holygit.WorktreeInfo {
+        branch: "bare".clone(),
+        path: "/tmp/bare".clone(),
+        bare: true,
+        dirty_files: files(["a.blood".clone()]),
+    }
+    let prune = holygit.WorktreeInfo {
+        branch: "gone".clone(),
+        path: "/tmp/gone".clone(),
+        prunable: true,
+        dirty_files: files(["a.blood".clone()]),
+    }
+    let a = wt("main", "/tmp/a", files(["a.blood".clone()]))
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(a)
+    list.push(bare)
+    list.push(prune)
+    assert holygit.conflicts.warning_label(list[0], list).len() == 0u64
+    assert holygit.conflicts.warning_label(list[1], list).len() == 0u64
+    assert holygit.conflicts.warning_label(list[2], list).len() == 0u64
+    assert holygit.conflicts.warning_lines(list).len() == 0u64
+}
+
+test "three_worktrees_pairwise_overlaps" {
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(wt("main", "/tmp/a", files(["a.blood".clone(), "b.blood".clone(), "c.blood".clone()])))
+    list.push(wt("lane/watch", "/tmp/b", files(["a.blood".clone(), "b.blood".clone()])))
+    list.push(wt("lane/git", "/tmp/c", files(["b.blood".clone(), "c.blood".clone()])))
+
+    // main <-> watch
+    let mw = holygit.conflicts.overlap_files(list[0], list[1])
+    assert mw.len() == 2u64 && mw[0] == "a.blood" && mw[1] == "b.blood"
+    // main <-> git
+    let mg = holygit.conflicts.overlap_files(list[0], list[2])
+    assert mg.len() == 2u64 && mg[0] == "b.blood" && mg[1] == "c.blood"
+    // watch <-> git
+    let wg = holygit.conflicts.overlap_files(list[1], list[2])
+    assert wg.len() == 1u64 && wg[0] == "b.blood"
+
+    // label unions shared files across both other worktrees (3 distinct files)
+    let label = holygit.conflicts.warning_label(list[0], list)
+    assert label.contains("3 files")
+    assert label.len() <= 60u64
+}
+
+test "warning_lines_content_and_order" {
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(wt("main", "/tmp/a", files(["b.blood".clone(), "a.blood".clone()])))
+    list.push(wt("lane/watch", "/tmp/b", files(["a.blood".clone()])))
+    list.push(wt("lane/git", "/tmp/c", files(["b.blood".clone()])))
+    let lines = holygit.conflicts.warning_lines(list)
+    // pair (main, watch) then (main, git); watch/git don't overlap.
+    assert lines.len() == 4u64
+    assert lines[0] == "main ↔ lane/watch: 1 shared file"
+    assert lines[1] == "  a.blood"
+    assert lines[2] == "main ↔ lane/git: 1 shared file"
+    assert lines[3] == "  b.blood"
+}
+
+test "warning_lines_plural_and_sorted_paths" {
+    let list: Vec<holygit.WorktreeInfo> = Vec.new()
+    list.push(wt("main", "/tmp/a", files(["z.blood".clone(), "a.blood".clone()])))
+    list.push(wt("lane/watch", "/tmp/b", files(["z.blood".clone(), "a.blood".clone()])))
+    let lines = holygit.conflicts.warning_lines(list)
+    assert lines.len() == 3u64
+    assert lines[0] == "main ↔ lane/watch: 2 shared files"
+    assert lines[1] == "  a.blood"
+    assert lines[2] == "  z.blood"
+}
