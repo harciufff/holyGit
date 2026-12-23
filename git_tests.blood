@@ -236,3 +236,253 @@ test "live: thin repo end-to-end against throwaway /tmp fixture" {
         let _ = sh("rm -rf ${root} ${wt} ${det} ${empty} /tmp/holygit-git-lane-a-notrepo")?
     }
 }
+
+priv fn contains_str(v: Vec<str>, needle: str) -> bool {
+    for s in v {
+        if s == needle {
+            return true
+        }
+    }
+    false
+}
+
+test "parse_worktrees parses locked, prunable, bare and detached with reasons and head" {
+    let text = "worktree /tmp/repo\nHEAD 1111111111111111111111111111111111111111\nbranch refs/heads/main\n\nworktree /tmp/repo-locked\nHEAD 2222222222222222222222222222222222222222\nbranch refs/heads/locked-branch\nlocked\n\nworktree /tmp/repo-locked-reason\nHEAD 3333333333333333333333333333333333333333\nbranch refs/heads/reason-branch\nlocked in use by another process\n\nworktree /tmp/repo-prunable\nHEAD 4444444444444444444444444444444444444444\nbranch refs/heads/old\nprunable gitdir file points to non-existent location\n\nworktree /tmp/repo-prunable-plain\nHEAD 5555555555555555555555555555555555555555\nbranch refs/heads/old2\nprunable\n\nworktree /tmp/repo-bare\nHEAD 6666666666666666666666666666666666666666\nbare\n\nworktree /tmp/repo-detached\nHEAD 7777777777777777777777777777777777777777\ndetached\n"
+    let wts = holygit.git.parse_worktrees(text)
+    assert wts.len() == 7u64
+    assert wts[0].is_main
+    assert !wts[0].locked
+    assert !wts[0].bare
+    assert !wts[0].prunable
+    assert wts[0].head == "1111111111111111111111111111111111111111"
+    assert wts[0].locked_reason.len() == 0u64
+    assert wts[0].prunable_reason.len() == 0u64
+
+    assert wts[1].locked
+    assert wts[1].locked_reason.len() == 0u64
+    assert wts[1].branch == "locked-branch"
+    assert wts[1].head == "2222222222222222222222222222222222222222"
+
+    assert wts[2].locked
+    assert wts[2].locked_reason == "in use by another process"
+    assert wts[2].branch == "reason-branch"
+
+    assert wts[3].prunable
+    assert wts[3].prunable_reason == "gitdir file points to non-existent location"
+    assert wts[3].branch == "old"
+    assert !wts[3].locked
+
+    assert wts[4].prunable
+    assert wts[4].prunable_reason.len() == 0u64
+    assert wts[4].branch == "old2"
+
+    assert wts[5].bare
+    assert wts[5].branch == "(bare)"
+    assert !wts[5].detached
+    assert wts[5].head == "6666666666666666666666666666666666666666"
+
+    assert wts[6].detached
+    assert wts[6].branch == "(detached)"
+    assert !wts[6].bare
+    assert wts[6].head == "7777777777777777777777777777777777777777"
+}
+
+test "live: worktree upstream, upstream-gone, conflicts, staged/unstaged/untracked and dirty_files" {
+    provide { std.sys.SystemProcess } {
+        let root: str = "/tmp/holygit-git-lane-a-wtstats"
+        let wt: str = "/tmp/holygit-git-lane-a-wtstats-wt"
+        let _ = sh("rm -rf ${root} ${wt} && mkdir -p ${root}")?
+        let _ = sh("git -C ${root} init -q -b main && git -C ${root} config user.name holyGit && git -C ${root} config user.email bl@example.com && printf 'base\\n' > ${root}/shared.txt && printf 'tracked\\n' > ${root}/tracked-base.txt && git -C ${root} add -A && git -C ${root} commit -q -m 'c1: base'")?
+        let _ = sh("git -C ${root} worktree add -q -b feature ${wt} HEAD")?
+        let _ = sh("printf 'feature\\n' > ${wt}/shared.txt && printf 't\\n' > ${wt}/tracked.txt && git -C ${wt} add -A && git -C ${wt} commit -q -m 'c2: feature edit'")?
+        let _ = sh("printf 'main\\n' > ${root}/shared.txt && git -C ${root} commit -q -am 'c3: main edit'")?
+        // Configure origin remote + remote-tracking ref, then set feature's upstream.
+        let _ = sh("git -C ${root} config remote.origin.url /tmp/holygit-git-lane-a-nonexistent-remote && git -C ${root} config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*' && git -C ${root} update-ref refs/remotes/origin/main HEAD~1 && git -C ${wt} config branch.feature.remote origin && git -C ${wt} config branch.feature.merge refs/heads/main")?
+        // Make a merge conflict in the feature worktree.
+        let _ = sh("git -C ${wt} merge main >/dev/null 2>&1 || true")?
+        // Dirty states: staged, unstaged, untracked.
+        let _ = sh("printf 'dirty\\n' >> ${wt}/tracked.txt && printf 'staged\\n' > ${wt}/staged.txt && git -C ${wt} add staged.txt && printf 'new\\n' > ${wt}/untracked.txt")?
+
+        let wts = match holygit.git.load_worktrees(root) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => {
+                assert false
+                Vec.new<holygit.WorktreeInfo>()
+            },
+        }
+        assert wts.len() == 2u64
+        let found = false
+        for w in wts {
+            if w.path == wt {
+                found = true
+                assert w.branch == "feature"
+                assert !w.detached
+                assert w.head.len() == 40u64
+                assert w.ahead == 1u64
+                assert w.behind == 1u64
+                assert w.upstream == "origin/main"
+                assert !w.upstream_gone
+                assert w.conflicted == 1u64
+                assert w.staged == 1u64
+                assert w.unstaged == 1u64
+                assert w.untracked == 1u64
+                assert w.last_subject == "c2: feature edit"
+                assert w.last_time > 0i64
+                assert contains_str(w.dirty_files, "shared.txt")
+                assert contains_str(w.dirty_files, "tracked.txt")
+                assert contains_str(w.dirty_files, "staged.txt")
+                assert contains_str(w.dirty_files, "untracked.txt")
+                assert w.dirty_files.len() == 4u64
+            } else {
+                // main worktree has no upstream configured
+                assert w.is_main
+                assert w.upstream.len() == 0u64
+                assert !w.upstream_gone
+            }
+        }
+        assert found
+
+        // Delete the remote-tracking ref: upstream name kept, gone flag set.
+        let _ = sh("git -C ${root} update-ref -d refs/remotes/origin/main")?
+        let wts2 = match holygit.git.load_worktrees(root) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => {
+                assert false
+                Vec.new<holygit.WorktreeInfo>()
+            },
+        }
+        let found2 = false
+        for w in wts2 {
+            if w.path == wt {
+                found2 = true
+                assert w.upstream == "origin/main"
+                assert w.upstream_gone
+            }
+        }
+        assert found2
+
+        let _ = sh("rm -rf ${root} ${wt}")?
+    }
+}
+
+test "live: remove_worktree, prune_worktrees, lock_worktree safety" {
+    provide { std.sys.SystemProcess } {
+        let root: str = "/tmp/holygit-git-lane-a-actions"
+        let wt_dirty: str = "/tmp/holygit-git-lane-a-actions-dirty"
+        let wt_locked: str = "/tmp/holygit-git-lane-a-actions-locked"
+        let wt_toggle: str = "/tmp/holygit-git-lane-a-actions-toggle"
+        let wt_prune: str = "/tmp/holygit-git-lane-a-actions-prune"
+        let _ = sh("rm -rf ${root} ${wt_dirty} ${wt_locked} ${wt_toggle} ${wt_prune} && mkdir -p ${root}")?
+        let _ = sh("git -C ${root} init -q -b main && git -C ${root} config user.name holyGit && git -C ${root} config user.email bl@example.com && echo one > ${root}/a.txt && git -C ${root} add a.txt && git -C ${root} commit -q -m 'first'")?
+        let _ = sh("git -C ${root} worktree add -q -b keep-me ${wt_dirty} HEAD && git -C ${root} worktree add -q -b locked-branch ${wt_locked} HEAD && git -C ${root} worktree add -q -b toggle-branch ${wt_toggle} HEAD && git -C ${root} worktree add -q -b prune-branch ${wt_prune} HEAD")?
+        let _ = sh("printf 'dirty\\n' > ${wt_dirty}/dirty.txt")?
+        let _ = sh("git -C ${root} worktree lock ${wt_locked}")?
+
+        // worktree_exists
+        provide { std.sys.SystemFs } {
+            assert holygit.git.worktree_exists(wt_dirty)
+            assert !holygit.git.worktree_exists("/tmp/holygit-git-lane-a-actions-missing")
+        }
+
+        // remove_worktree: refuses the repo's own worktree, empty and flag-like paths.
+        match holygit.git.remove_worktree(root, root.clone()) {
+            Result.Err { .. } => assert true,
+            Result.Ok { .. } => assert false,
+        }
+        provide { std.sys.SystemFs } {
+            assert holygit.git.worktree_exists(root)
+        }
+        match holygit.git.remove_worktree(root, "".clone()) {
+            Result.Err { .. } => assert true,
+            Result.Ok { .. } => assert false,
+        }
+        match holygit.git.remove_worktree(root, "--force".clone()) {
+            Result.Err { .. } => assert true,
+            Result.Ok { .. } => assert false,
+        }
+
+        // remove_worktree: refuses locked worktree, directory and branch stay.
+        match holygit.git.remove_worktree(root, wt_locked.clone()) {
+            Result.Err { error } => assert error.contains("locked"),
+            Result.Ok { .. } => assert false,
+        }
+        provide { std.sys.SystemFs } {
+            assert holygit.git.worktree_exists(wt_locked)
+        }
+
+        // remove_worktree: removes a dirty unlocked worktree with force, keeps the branch.
+        let rm_msg = expect_ok_str(holygit.git.remove_worktree(root, wt_dirty.clone()))
+        assert rm_msg == "Removed worktree ${wt_dirty}"
+        provide { std.sys.SystemFs } {
+            assert !holygit.git.worktree_exists(wt_dirty)
+        }
+        let branches = expect_ok_str(holygit.git.run_git(root, ["branch".clone(), "--list".clone(), "keep-me".clone()]))
+        assert std.text.trim(branches).len() > 0u64
+        // Nonexistent path errors instead of crashing.
+        match holygit.git.remove_worktree(root, "/tmp/holygit-git-lane-a-actions-nope".clone()) {
+            Result.Err { .. } => assert true,
+            Result.Ok { .. } => assert false,
+        }
+
+        // lock_worktree toggle.
+        let lock_msg = expect_ok_str(holygit.git.lock_worktree(root, wt_toggle.clone(), true))
+        assert lock_msg.contains("Locked")
+        let wts = match holygit.git.load_worktrees(root) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => {
+                assert false
+                Vec.new<holygit.WorktreeInfo>()
+            },
+        }
+        let saw_toggle_locked = false
+        for w in wts {
+            if w.path == wt_toggle {
+                assert w.locked
+                saw_toggle_locked = true
+            }
+        }
+        assert saw_toggle_locked
+        let unlock_msg = expect_ok_str(holygit.git.lock_worktree(root, wt_toggle.clone(), false))
+        assert unlock_msg.contains("Unlocked")
+        let wts_unlocked = match holygit.git.load_worktrees(root) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => {
+                assert false
+                Vec.new<holygit.WorktreeInfo>()
+            },
+        }
+        for w in wts_unlocked {
+            if w.path == wt_toggle {
+                assert !w.locked
+            }
+        }
+        match holygit.git.lock_worktree(root, "/tmp/holygit-git-lane-a-actions-nope".clone(), true) {
+            Result.Err { .. } => assert true,
+            Result.Ok { .. } => assert false,
+        }
+
+        // prune_worktrees removes stale administrative entries.
+        let _ = sh("rm -rf ${wt_prune}")?
+        let wts_prunable = match holygit.git.load_worktrees(root) {
+            Result.Ok { value } => value,
+            Result.Err { .. } => {
+                assert false
+                Vec.new<holygit.WorktreeInfo>()
+            },
+        }
+        let saw_prunable = false
+        for w in wts_prunable {
+            if w.path == wt_prune {
+                assert w.prunable
+                saw_prunable = true
+            }
+        }
+        assert saw_prunable
+        let prune_msg = expect_ok_str(holygit.git.prune_worktrees(root))
+        assert prune_msg == "Pruned stale worktrees"
+        let remaining = expect_ok_str(holygit.git.run_git(root, ["worktree".clone(), "list".clone(), "--porcelain".clone()]))
+        assert !remaining.contains(wt_prune)
+
+        let _ = sh("rm -rf ${root} ${wt_dirty} ${wt_locked} ${wt_toggle} ${wt_prune}")?
+    }
+}
