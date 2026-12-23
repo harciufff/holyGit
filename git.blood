@@ -146,9 +146,19 @@ priv fn fresh_worktree(path: str) -> holygit.WorktreeInfo {
         staged: 0u64,
         unstaged: 0u64,
         untracked: 0u64,
+        conflicted: 0u64,
         last_subject: "".clone(),
         last_time: 0i64,
         detached: false,
+        head: "".clone(),
+        bare: false,
+        locked: false,
+        locked_reason: "".clone(),
+        prunable: false,
+        prunable_reason: "".clone(),
+        upstream_gone: false,
+        dirty_files: Vec.new(),
+        upstream: "".clone(),
     }
 }
 
@@ -182,7 +192,9 @@ pub fn parse_worktrees(text: str) -> Vec<holygit.WorktreeInfo> {
             has = true
             cur = fresh_worktree("")
         }
-        if t.starts_with("branch ") {
+        if t.starts_with("HEAD ") {
+            cur.head = std.text.trim(t[5..t.len()].clone())
+        } else if t.starts_with("branch ") {
             let b: str = t[7..t.len()].clone()
             if b.starts_with("refs/heads/") {
                 cur.branch = b[11..b.len()].clone()
@@ -193,9 +205,18 @@ pub fn parse_worktrees(text: str) -> Vec<holygit.WorktreeInfo> {
             cur.detached = true
             cur.branch = "(detached)".clone()
         } else if t == "bare" {
+            cur.bare = true
             cur.branch = "(bare)".clone()
-        } else if t.starts_with("prunable") {
-            // Leave the entry in place; path/branch may be missing.
+        } else if t == "locked" {
+            cur.locked = true
+        } else if t.starts_with("locked ") {
+            cur.locked = true
+            cur.locked_reason = std.text.trim(t[7..t.len()].clone())
+        } else if t == "prunable" {
+            cur.prunable = true
+        } else if t.starts_with("prunable ") {
+            cur.prunable = true
+            cur.prunable_reason = std.text.trim(t[9..t.len()].clone())
         }
     }
     if has {
@@ -272,7 +293,165 @@ priv fn parse_ahead_behind(text: str) -> (u64, u64) {
     (ahead, behind)
 }
 
-/// Load worktrees with ahead/behind, dirty counts, and last commit info.
+/// `%(upstream:short)` fallback for the current branch, used when `rev-parse @{u}`
+/// cannot resolve a deleted remote-tracking ref. Empty when detached or unset.
+priv fn configured_upstream(path: str) -> str needs { std.sys.Process } {
+    let br_args: Vec<str> = [
+        "symbolic-ref".clone(),
+        "--short".clone(),
+        "HEAD".clone(),
+    ]
+    let branch: str = match run_git(path, br_args) {
+        Result.Ok { value } => std.text.trim(value),
+        Result.Err { .. } => return "".clone(),
+    }
+    if branch.len() == 0u64 {
+        return "".clone()
+    }
+    let fe_args: Vec<str> = [
+        "for-each-ref".clone(),
+        "--format=%(upstream:short)".clone(),
+        "refs/heads/${branch}".clone(),
+    ]
+    match run_git(path, fe_args) {
+        Result.Ok { value } => std.text.trim(value),
+        Result.Err { .. } => "".clone(),
+    }
+}
+
+/// Fill `wt.upstream` and `wt.upstream_gone` for a worktree.
+priv fn load_upstream(mut wt: holygit.WorktreeInfo) needs { std.sys.Process } {
+    let up_args: Vec<str> = [
+        "rev-parse".clone(),
+        "--abbrev-ref".clone(),
+        "--symbolic-full-name".clone(),
+        "@{u}".clone(),
+    ]
+    let mut_up: str = "".clone()
+    match run_git(wt.path, up_args) {
+        Result.Ok { value } => {
+            let s: str = std.text.trim(value)
+            if s.len() > 0u64 && s != "@{u}" {
+                mut_up = s
+            }
+        },
+        Result.Err { .. } => (),
+    }
+    if mut_up.len() == 0u64 {
+        // Configured upstream whose remote-tracking ref was deleted.
+        let cfg: str = configured_upstream(wt.path)
+        if cfg.len() > 0u64 {
+            wt.upstream = cfg
+            wt.upstream_gone = true
+        }
+        return
+    }
+    wt.upstream = mut_up.clone()
+    let verify_args: Vec<str> = [
+        "rev-parse".clone(),
+        "--verify".clone(),
+        "--quiet".clone(),
+        mut_up.clone(),
+    ]
+    match run_git(wt.path, verify_args) {
+        Result.Ok { value } => {
+            let resolved: str = std.text.trim(value)
+            if resolved.len() == 0u64 {
+                wt.upstream_gone = true
+                return
+            }
+        },
+        Result.Err { .. } => {
+            wt.upstream_gone = true
+            return
+        },
+    }
+    let cnt_args: Vec<str> = [
+        "rev-list".clone(),
+        "--left-right".clone(),
+        "--count".clone(),
+        "${mut_up}...HEAD".clone(),
+    ]
+    match run_git(wt.path, cnt_args) {
+        Result.Ok { value } => {
+            let (a, b) = parse_ahead_behind(value)
+            let _ = a
+            let _ = b
+        },
+        Result.Err { .. } => wt.upstream_gone = true,
+    }
+}
+
+priv fn is_unmerged_code(x: u8, y: u8) -> bool {
+    // DD, AU, UD, UA, DU, AA, UU
+    if x == 68u8 && y == 68u8 { return true }
+    if x == 65u8 && y == 85u8 { return true }
+    if x == 85u8 && y == 68u8 { return true }
+    if x == 85u8 && y == 65u8 { return true }
+    if x == 68u8 && y == 85u8 { return true }
+    if x == 65u8 && y == 65u8 { return true }
+    if x == 85u8 && y == 85u8 { return true }
+    false
+}
+
+/// Relative path from a `git status --porcelain` line (handles renames and simple quotes).
+priv fn status_path(line: str) -> str {
+    if line.len() <= 3u64 {
+        return "".clone()
+    }
+    let p: str = std.text.trim(line[3..line.len()].clone())
+    if p.len() >= 2u64 && std.text.byte(p, 0u64) == 34u8 && std.text.byte(p, p.len() - 1u64) == 34u8 {
+        p = p[1..p.len() - 1u64].clone()
+    }
+    if p.contains(" -> ") {
+        for part in p.split(" -> ") {
+            p = std.text.trim(part)
+        }
+    }
+    p
+}
+
+/// Fill dirty counts and dirty file paths from `git status --porcelain` output.
+priv fn apply_status(mut wt: holygit.WorktreeInfo, text: str) {
+    let staged: u64 = 0u64
+    let unstaged: u64 = 0u64
+    let untracked: u64 = 0u64
+    let conflicted: u64 = 0u64
+    let files: Vec<str> = Vec.new()
+    for line in text.lines() {
+        if line.len() < 2u64 {
+            continue
+        }
+        let x: u8 = std.text.byte(line, 0u64)
+        let y: u8 = std.text.byte(line, 1u64)
+        let xy: str = line[0..2u64].clone()
+        if xy == "??" {
+            untracked = untracked + 1u64
+        } else if is_unmerged_code(x, y) {
+            conflicted = conflicted + 1u64
+        } else {
+            if x != 32u8 && x != 33u8 {
+                staged = staged + 1u64
+            }
+            if y != 32u8 && y != 33u8 {
+                unstaged = unstaged + 1u64
+            }
+        }
+        if xy != "  " {
+            let p: str = status_path(line)
+            if p.len() > 0u64 {
+                files.push(p)
+            }
+        }
+    }
+    wt.staged = staged
+    wt.unstaged = unstaged
+    wt.untracked = untracked
+    wt.conflicted = conflicted
+    wt.dirty_files = files
+}
+
+/// Load worktrees with ahead/behind, upstream, dirty counts, and last commit info.
 pub fn load_worktrees(repo: str) -> Result<Vec<holygit.WorktreeInfo>, str> needs { std.sys.Process } {
     let args: Vec<str> = [
         "worktree".clone(),
@@ -288,6 +467,10 @@ pub fn load_worktrees(repo: str) -> Result<Vec<holygit.WorktreeInfo>, str> needs
     let out: Vec<holygit.WorktreeInfo> = Vec.with_capacity(wts.len())
     for w in wts {
         let wt = w.clone()
+        if wt.bare || wt.prunable {
+            out.push(wt)
+            continue
+        }
         // ahead/behind vs base
         let ab_args: Vec<str> = [
             "rev-list".clone(),
@@ -303,57 +486,37 @@ pub fn load_worktrees(repo: str) -> Result<Vec<holygit.WorktreeInfo>, str> needs
             },
             Result.Err { .. } => (),
         }
+        // upstream name + gone detection
+        load_upstream(mut wt)
         // dirty file counts from status --porcelain
         let st_args: Vec<str> = [
+            "--no-optional-locks".clone(),
             "status".clone(),
             "--porcelain".clone(),
         ]
         match run_git(wt.path, st_args) {
+            Result.Ok { value } => apply_status(mut wt, value),
+            Result.Err { .. } => (),
+        }
+        // last commit subject / timestamp in one call
+        let log_args: Vec<str> = [
+            "log".clone(),
+            "-1".clone(),
+            "--format=%s%x1f%at".clone(),
+        ]
+        match run_git(wt.path, log_args) {
             Result.Ok { value } => {
-                let staged: u64 = 0u64
-                let unstaged: u64 = 0u64
-                let untracked: u64 = 0u64
-                for line in value.lines() {
-                    if line.len() < 2u64 {
-                        continue
-                    }
-                    let x: u8 = std.text.byte(line, 0u64)
-                    let y: u8 = std.text.byte(line, 1u64)
-                    if x == 63u8 && y == 63u8 {
-                        untracked = untracked + 1u64
+                let line: str = strip_crlf(value)
+                if line.len() > 0u64 {
+                    let fields: Vec<str> = line.split("\x1f")
+                    if fields.len() >= 2u64 {
+                        let last: u64 = fields.len() - 1u64
+                        wt.last_subject = std.text.join(fields.slice(0u64, last), "\x1f")
+                        wt.last_time = std.num.parse_i64(std.text.trim(fields[last])) ?? 0i64
                     } else {
-                        if x != 32u8 && x != 63u8 {
-                            staged = staged + 1u64
-                        }
-                        if y != 32u8 {
-                            unstaged = unstaged + 1u64
-                        }
+                        wt.last_subject = line.clone()
                     }
                 }
-                wt.staged = staged
-                wt.unstaged = unstaged
-                wt.untracked = untracked
-            },
-            Result.Err { .. } => (),
-        }
-        // last commit subject / timestamp
-        let subj_args: Vec<str> = [
-            "log".clone(),
-            "-1".clone(),
-            "--format=%s".clone(),
-        ]
-        match run_git(wt.path, subj_args) {
-            Result.Ok { value } => wt.last_subject = std.text.trim_end(value),
-            Result.Err { .. } => (),
-        }
-        let time_args: Vec<str> = [
-            "log".clone(),
-            "-1".clone(),
-            "--format=%at".clone(),
-        ]
-        match run_git(wt.path, time_args) {
-            Result.Ok { value } => {
-                wt.last_time = std.num.parse_i64(std.text.trim(value)) ?? 0i64
             },
             Result.Err { .. } => (),
         }
@@ -466,4 +629,135 @@ pub fn load_diff(repo: str, hash: str) -> Result<holygit.DiffData, str> needs { 
         return Result.Ok { value: holygit.DiffData { lines: capped, truncated: true } }
     }
     Result.Ok { value: holygit.DiffData { lines: all, truncated: false } }
+}
+
+/// Remove a trailing `/` (except for the root `/` itself).
+priv fn strip_trailing_slash(p: str) -> str {
+    let s: str = p.clone()
+    while s.len() > 1u64 && std.text.byte(s, s.len() - 1u64) == 47u8 {
+        s = s[0..s.len() - 1u64].clone()
+    }
+    s
+}
+
+/// Path of the repository's own (main) worktree, or "" when not in a repo.
+priv fn repo_toplevel(repo: str) -> str needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "rev-parse".clone(),
+        "--show-toplevel".clone(),
+    ]
+    match run_git(repo, args) {
+        Result.Ok { value } => strip_trailing_slash(std.text.trim(value)),
+        Result.Err { .. } => "".clone(),
+    }
+}
+
+/// Remove a linked worktree. Refuses empty/flag-like paths, the worktree holyGit
+/// runs in, and locked worktrees (checked before running anything). The branch is kept.
+pub fn remove_worktree(repo: str, path: str) -> Result<str, str> needs { std.sys.Process } {
+    let p: str = strip_trailing_slash(std.text.trim(path))
+    if p.len() == 0u64 {
+        return Result.Err { error: "worktree path is empty".clone() }
+    }
+    if p.starts_with("-") {
+        return Result.Err { error: "invalid worktree path".clone() }
+    }
+    let top: str = repo_toplevel(repo)
+    let repo_norm: str = strip_trailing_slash(std.text.trim(repo))
+    if top.len() > 0u64 && p == top {
+        return Result.Err { error: "refusing to remove the current worktree".clone() }
+    }
+    if p == repo_norm {
+        return Result.Err { error: "refusing to remove the current worktree".clone() }
+    }
+    // Canonical-ish check: does the target resolve to the same toplevel?
+    let target_top: str = repo_toplevel(p)
+    if top.len() > 0u64 && target_top.len() > 0u64 && target_top == top {
+        return Result.Err { error: "refusing to remove the current worktree".clone() }
+    }
+    let list_args: Vec<str> = [
+        "worktree".clone(),
+        "list".clone(),
+        "--porcelain".clone(),
+    ]
+    let text: str = match run_git(repo, list_args) {
+        Result.Ok { value } => value,
+        Result.Err { error } => return Result.Err { error: error.clone() },
+    }
+    let wts: Vec<holygit.WorktreeInfo> = parse_worktrees(text)
+    let locked_hit: bool = false
+    let locked_reason: str = "".clone()
+    for w in wts {
+        if strip_trailing_slash(std.text.trim(w.path)) == p && (w.locked || w.locked_reason.len() > 0u64) {
+            locked_hit = true
+            locked_reason = w.locked_reason.clone()
+        }
+    }
+    if locked_hit {
+        if locked_reason.len() > 0u64 {
+            return Result.Err { error: "worktree is locked: ${locked_reason}" }
+        }
+        return Result.Err { error: "worktree is locked".clone() }
+    }
+    let args: Vec<str> = [
+        "worktree".clone(),
+        "remove".clone(),
+        "--force".clone(),
+        p.clone(),
+    ]
+    match run_git(repo, args) {
+        Result.Ok { .. } => Result.Ok { value: "Removed worktree ${p}" },
+        Result.Err { error } => Result.Err { error: error.clone() },
+    }
+}
+
+/// Prune stale worktree administrative entries (`git worktree prune`).
+pub fn prune_worktrees(repo: str) -> Result<str, str> needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "worktree".clone(),
+        "prune".clone(),
+    ]
+    match run_git(repo, args) {
+        Result.Ok { .. } => Result.Ok { value: "Pruned stale worktrees".clone() },
+        Result.Err { error } => Result.Err { error: error.clone() },
+    }
+}
+
+/// Lock or unlock a worktree.
+pub fn lock_worktree(repo: str, path: str, lock: bool) -> Result<str, str> needs { std.sys.Process } {
+    let p: str = strip_trailing_slash(std.text.trim(path))
+    if p.len() == 0u64 {
+        return Result.Err { error: "worktree path is empty".clone() }
+    }
+    if p.starts_with("-") {
+        return Result.Err { error: "invalid worktree path".clone() }
+    }
+    let sub: str = if lock { "lock".clone() } else { "unlock".clone() }
+    let args: Vec<str> = [
+        "worktree".clone(),
+        sub.clone(),
+        p.clone(),
+    ]
+    match run_git(repo, args) {
+        Result.Ok { .. } => {
+            if lock {
+                Result.Ok { value: "Locked worktree ${p}" }
+            } else {
+                Result.Ok { value: "Unlocked worktree ${p}" }
+            }
+        },
+        Result.Err { error } => Result.Err { error: error.clone() },
+    }
+}
+
+/// Whether a worktree path exists on disk.
+pub fn worktree_exists(path: str) -> bool needs { std.sys.Fs } {
+    if path.len() == 0u64 {
+        return false
+    }
+    let found: bool = try { std.sys.Fs.exists(path.clone())? } catch { e => {
+        let _ = e
+        false
+    } }
+    found
 }
