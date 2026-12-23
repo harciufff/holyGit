@@ -1,8 +1,8 @@
 /// Lane layout tests (Lane B, `lane/graph`).
-namespace bloodline.graph_tests
+namespace holygit.graph_tests
 
-priv fn c(hash: str, parents: Vec<str>) -> bloodline.Commit {
-    bloodline.Commit {
+priv fn c(hash: str, parents: Vec<str>) -> holygit.Commit {
+    holygit.Commit {
         hash: hash.clone(),
         short: hash.clone(),
         parents: parents.clone(),
@@ -14,17 +14,17 @@ priv fn c(hash: str, parents: Vec<str>) -> bloodline.Commit {
 }
 
 test "graph_layout_empty_input" {
-    let commits: Vec<bloodline.Commit> = Vec.new()
-    let rows = bloodline.graph.layout(commits)
+    let commits: Vec<holygit.Commit> = Vec.new()
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 0u64
 }
 
 test "graph_layout_linear_history" {
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("cccc", ["bbbb"]))
     commits.push(c("bbbb", ["aaaa"]))
     commits.push(c("aaaa", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 3u64
     assert rows[0].lane == 0u64 && rows[0].lanes == 1u64
     assert rows[1].lane == 0u64 && rows[1].lanes == 1u64
@@ -32,21 +32,21 @@ test "graph_layout_linear_history" {
 }
 
 test "graph_layout_single_commit_root" {
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("aaaa", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 1u64
     assert rows[0].lane == 0u64 && rows[0].lanes == 1u64
 }
 
 test "graph_layout_branch_and_merge" {
     // m (parents a, b), a -> base, b -> base, base
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("mmmm", ["aaaa", "bbbb"]))
     commits.push(c("aaaa", ["base"]))
     commits.push(c("bbbb", ["base"]))
     commits.push(c("base", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 4u64
     // merge takes lane 0, second parent forks to lane 1
     assert rows[0].lane == 0u64 && rows[0].lanes == 2u64
@@ -60,12 +60,12 @@ test "graph_layout_branch_and_merge" {
 
 test "graph_layout_octopus_merge" {
     // o (parents a, b, d), then a, b, d all root
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("oooo", ["aaaa", "bbbb", "dddd"]))
     commits.push(c("aaaa", []))
     commits.push(c("bbbb", []))
     commits.push(c("dddd", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 4u64
     assert rows[0].lane == 0u64 && rows[0].lanes == 3u64
     assert rows[1].lane == 0u64 && rows[1].lanes == 3u64
@@ -77,12 +77,12 @@ test "graph_layout_criss_cross" {
     // a (parents b, c), b (parents d), c (parents d), d.
     // b continues lane 0 expecting d; c is in lane 1 expecting d too; c's parent
     // is already expected by lane 0, so c releases lane 1 and d stays in lane 0.
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("aaaa", ["bbbb", "cccc"]))
     commits.push(c("bbbb", ["dddd"]))
     commits.push(c("cccc", ["dddd"]))
     commits.push(c("dddd", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 4u64
     assert rows[0].lane == 0u64 && rows[0].lanes == 2u64
     assert rows[1].lane == 0u64 && rows[1].lanes == 2u64
@@ -90,13 +90,13 @@ test "graph_layout_criss_cross" {
     assert rows[3].lane == 0u64 && rows[3].lanes == 1u64
 
     // Second criss-cross ordering: two heads both merging both bases.
-    let two: Vec<bloodline.Commit> = Vec.new()
+    let two: Vec<holygit.Commit> = Vec.new()
     two.push(c("x", ["a", "b"]))
     two.push(c("y", ["b", "a"]))
     two.push(c("a", ["r1"]))
     two.push(c("b", ["r1"]))
     two.push(c("r1", []))
-    let rows2 = bloodline.graph.layout(two)
+    let rows2 = holygit.graph.layout(two)
     assert rows2.len() == 5u64
     assert rows2[0].lane == 0u64 && rows2[0].lanes == 2u64
     assert rows2[1].lane == 2u64 && rows2[1].lanes == 3u64
@@ -107,21 +107,21 @@ test "graph_layout_criss_cross" {
 
 test "graph_layout_orphan_roots" {
     // Two disconnected root commits: each reuses a free lane.
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("root2", []))
     commits.push(c("root1", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 2u64
     assert rows[0].lane == 0u64 && rows[0].lanes == 1u64
     assert rows[1].lane == 0u64 && rows[1].lanes == 1u64
 
     // Orphan branch alongside an active main lane takes a new column.
-    let mixed: Vec<bloodline.Commit> = Vec.new()
+    let mixed: Vec<holygit.Commit> = Vec.new()
     mixed.push(c("tip", ["main1"]))
     mixed.push(c("orphan", []))
     mixed.push(c("main1", ["main0"]))
     mixed.push(c("main0", []))
-    let rows2 = bloodline.graph.layout(mixed)
+    let rows2 = holygit.graph.layout(mixed)
     assert rows2.len() == 4u64
     assert rows2[0].lane == 0u64 && rows2[0].lanes == 1u64
     // orphan opens a second column while main1 is expected in column 0
@@ -131,7 +131,7 @@ test "graph_layout_orphan_roots" {
 }
 
 test "graph_layout_fixture_commits" {
-    let rows = bloodline.graph.layout(bloodline.fixture_commits())
+    let rows = holygit.graph.layout(holygit.fixture_commits())
     assert rows.len() == 5u64
     // top commit is linear; the next commit is the merge that forks lane 1
     assert rows[0].lane == 0u64
@@ -148,7 +148,7 @@ test "graph_layout_fixture_commits" {
 
 test "graph_layout_deep_merge_stack_never_crashes" {
     // Several merges in a row keep opening lanes; every row has a valid lane < lanes.
-    let commits: Vec<bloodline.Commit> = Vec.new()
+    let commits: Vec<holygit.Commit> = Vec.new()
     commits.push(c("m1", ["a1", "b1", "c1"]))
     commits.push(c("m2", ["a1", "d1"]))
     commits.push(c("a1", ["base"]))
@@ -156,7 +156,7 @@ test "graph_layout_deep_merge_stack_never_crashes" {
     commits.push(c("c1", ["base"]))
     commits.push(c("d1", ["base"]))
     commits.push(c("base", []))
-    let rows = bloodline.graph.layout(commits)
+    let rows = holygit.graph.layout(commits)
     assert rows.len() == 7u64
     let i = 0u64
     while i < rows.len() {

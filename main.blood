@@ -1,10 +1,10 @@
-/// Coordinator-owned wiring for Bloodline.
-namespace bloodline
+/// Coordinator-owned wiring for holyGit.
+namespace holygit
 
 fn update(mut s: AppState, msg: Msg) -> tui.Action needs { std.sys.Process } {
     match msg {
         .Refresh => {
-            bloodline.shell.refresh(mut s)
+            holygit.shell.refresh(mut s)
             .Redraw
         },
     }
@@ -12,7 +12,7 @@ fn update(mut s: AppState, msg: Msg) -> tui.Action needs { std.sys.Process } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
-        let config = tui.RunConfig { title: "bloodline" }
+        let config = tui.RunConfig { title: "holygit" }
         let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
         let wake = terminal.WakeChannel.open()
         defer terminal.WakeChannel.close(move wake)

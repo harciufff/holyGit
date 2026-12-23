@@ -1,5 +1,5 @@
 /// Graph view (Lane B, `lane/graph`): full-width commit list with lane glyphs, chips and subject.
-namespace bloodline.view_graph
+namespace holygit.view_graph
 
 /// Compact relative age from two unix-second timestamps. Pure and testable.
 pub fn relative_time(now: i64, ts: i64) -> str {
@@ -14,7 +14,7 @@ pub fn relative_time(now: i64, ts: i64) -> str {
 }
 
 /// Newest commit timestamp in the state, used as the relative-age clock baseline so draw stays pure.
-priv fn clock_baseline(s: bloodline.AppState) -> i64 {
+priv fn clock_baseline(s: holygit.AppState) -> i64 {
     let newest = 0i64
     let i = 0u64
     while i < s.commits.len() {
@@ -25,12 +25,12 @@ priv fn clock_baseline(s: bloodline.AppState) -> i64 {
 }
 
 /// Copy all commits (used when the active filter is empty).
-priv fn all_commits(s: bloodline.AppState) -> Vec<bloodline.Commit> {
-    let out: Vec<bloodline.Commit> = Vec.with_capacity(s.commits.len())
+priv fn all_commits(s: holygit.AppState) -> Vec<holygit.Commit> {
+    let out: Vec<holygit.Commit> = Vec.with_capacity(s.commits.len())
     let i = 0u64
     while i < s.commits.len() {
         let c = s.commits[i]
-        out.push(bloodline.Commit {
+        out.push(holygit.Commit {
             hash: c.hash.clone(),
             short: c.short.clone(),
             parents: c.parents.clone(),
@@ -44,17 +44,17 @@ priv fn all_commits(s: bloodline.AppState) -> Vec<bloodline.Commit> {
     out
 }
 
-pub fn filtered_rows(s: bloodline.AppState) -> Vec<bloodline.Commit> {
+pub fn filtered_rows(s: holygit.AppState) -> Vec<holygit.Commit> {
     // CONTRACT-BUG: contracts.filtered_commits currently returns an empty list when
     // s.filter is empty; keep the graph usable until the coordinator fixes it.
     if s.filter.len() == 0u64 { return all_commits(s) }
-    bloodline.filtered_commits(s)
+    holygit.filtered_commits(s)
 }
 
-pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let rows = filtered_rows(s)
     if rows.len() == 0u64 { return }
-    let layouts = bloodline.graph.layout(rows)
+    let layouts = holygit.graph.layout(rows)
 
     let total_h = v.height()
     let avail: u64 = if total_h > 1u16 { (total_h - 1u16).to_u64() } else { 0u64 }
@@ -88,7 +88,7 @@ pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
                     // Lane glyphs: the commit bullet in its own lane, vertical rails for the rest.
                     let col = 0u64
                     while col < lane_count {
-                        let lc = bloodline.lane_color(col % 6u64)
+                        let lc = holygit.lane_color(col % 6u64)
                         if col == g.lane {
                             v.span("•", tui.Style { foreground: lc, bold: true })
                         } else {

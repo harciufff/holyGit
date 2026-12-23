@@ -1,5 +1,5 @@
 /// Lane layout algorithm (Lane B, `lane/graph`). Pure, heavily tested.
-namespace bloodline.graph
+namespace holygit.graph
 
 @derive(Copy, Eq, Show)
 pub struct GraphRow {
@@ -33,7 +33,7 @@ priv fn free_col(active: Vec<str>) -> i64 {
 /// column expecting its hash, or a free/new column when it is a tip or an orphan root.
 /// Its first parent continues in that column; extra parents (merges) open new columns;
 /// columns whose expected commit was consumed and has no continuation become free.
-pub fn layout(commits: Vec<bloodline.Commit>) -> Vec<GraphRow> {
+pub fn layout(commits: Vec<holygit.Commit>) -> Vec<GraphRow> {
     let out: Vec<GraphRow> = Vec.with_capacity(commits.len())
     let active: Vec<str> = Vec.with_capacity(8u64)
     for c in commits {

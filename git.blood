@@ -1,5 +1,5 @@
 /// Git lane (Lane A, `lane/git`): subprocess capture + pure parsers.
-namespace bloodline.git
+namespace holygit.git
 
 /// `git log` custom format used by `load_commits`.
 pub fn log_format() -> str { "%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e" }
@@ -73,8 +73,8 @@ priv fn strip_crlf(s: str) -> str {
 }
 
 /// Parse `git log` output produced by `LOG_FORMAT`.
-pub fn parse_log(text: str) -> Vec<bloodline.Commit> {
-    let out: Vec<bloodline.Commit> = Vec.new()
+pub fn parse_log(text: str) -> Vec<holygit.Commit> {
+    let out: Vec<holygit.Commit> = Vec.new()
     for raw_rec in text.split("\x1e") {
         let rec: str = strip_crlf(raw_rec)
         if std.text.trim(rec).len() == 0 {
@@ -123,7 +123,7 @@ pub fn parse_log(text: str) -> Vec<bloodline.Commit> {
             fields[5].clone()
         }
 
-        out.push(bloodline.Commit {
+        out.push(holygit.Commit {
             hash: hash,
             short: short,
             parents: parents,
@@ -136,8 +136,8 @@ pub fn parse_log(text: str) -> Vec<bloodline.Commit> {
     out
 }
 
-priv fn fresh_worktree(path: str) -> bloodline.WorktreeInfo {
-    bloodline.WorktreeInfo {
+priv fn fresh_worktree(path: str) -> holygit.WorktreeInfo {
+    holygit.WorktreeInfo {
         branch: "".clone(),
         path: path.clone(),
         is_main: false,
@@ -153,9 +153,9 @@ priv fn fresh_worktree(path: str) -> bloodline.WorktreeInfo {
 }
 
 /// Parse `git worktree list --porcelain` output.
-pub fn parse_worktrees(text: str) -> Vec<bloodline.WorktreeInfo> {
-    let out: Vec<bloodline.WorktreeInfo> = Vec.new()
-    let cur: bloodline.WorktreeInfo = fresh_worktree("")
+pub fn parse_worktrees(text: str) -> Vec<holygit.WorktreeInfo> {
+    let out: Vec<holygit.WorktreeInfo> = Vec.new()
+    let cur: holygit.WorktreeInfo = fresh_worktree("")
     let has: bool = false
     for line in text.lines() {
         let t: str = std.text.trim(line)
@@ -214,7 +214,7 @@ priv fn is_empty_repo_error(err: str) -> bool {
 }
 
 /// Load and parse `git log --all --topo-order` for `repo`.
-pub fn load_commits(repo: str) -> Result<Vec<bloodline.Commit>, str> needs { std.sys.Process } {
+pub fn load_commits(repo: str) -> Result<Vec<holygit.Commit>, str> needs { std.sys.Process } {
     let args: Vec<str> = [
         "log".clone(),
         "--all".clone(),
@@ -273,7 +273,7 @@ priv fn parse_ahead_behind(text: str) -> (u64, u64) {
 }
 
 /// Load worktrees with ahead/behind, dirty counts, and last commit info.
-pub fn load_worktrees(repo: str) -> Result<Vec<bloodline.WorktreeInfo>, str> needs { std.sys.Process } {
+pub fn load_worktrees(repo: str) -> Result<Vec<holygit.WorktreeInfo>, str> needs { std.sys.Process } {
     let args: Vec<str> = [
         "worktree".clone(),
         "list".clone(),
@@ -284,8 +284,8 @@ pub fn load_worktrees(repo: str) -> Result<Vec<bloodline.WorktreeInfo>, str> nee
         Result.Err { error } => return Result.Err { error: error.clone() },
     }
     let base: str = pick_base(repo)
-    let wts: Vec<bloodline.WorktreeInfo> = parse_worktrees(text)
-    let out: Vec<bloodline.WorktreeInfo> = Vec.with_capacity(wts.len())
+    let wts: Vec<holygit.WorktreeInfo> = parse_worktrees(text)
+    let out: Vec<holygit.WorktreeInfo> = Vec.with_capacity(wts.len())
     for w in wts {
         let wt = w.clone()
         // ahead/behind vs base
@@ -363,7 +363,7 @@ pub fn load_worktrees(repo: str) -> Result<Vec<bloodline.WorktreeInfo>, str> nee
 }
 
 /// Current branch/ahead/behind for the repo header.
-pub fn load_repo_info(repo: str) -> Result<bloodline.RepoInfo, str> needs { std.sys.Process } {
+pub fn load_repo_info(repo: str) -> Result<holygit.RepoInfo, str> needs { std.sys.Process } {
     let br_args: Vec<str> = [
         "rev-parse".clone(),
         "--abbrev-ref".clone(),
@@ -425,7 +425,7 @@ pub fn load_repo_info(repo: str) -> Result<bloodline.RepoInfo, str> needs { std.
         },
         Result.Err { .. } => (),
     }
-    Result.Ok { value: bloodline.RepoInfo { branch: branch, ahead: ahead, behind: behind } }
+    Result.Ok { value: holygit.RepoInfo { branch: branch, ahead: ahead, behind: behind } }
 }
 
 priv fn is_hex(s: str) -> bool {
@@ -445,7 +445,7 @@ priv fn is_hex(s: str) -> bool {
 const DIFF_LINE_CAP: u64 = 4000u64;
 
 /// Full diff for `hash`, capped at 4000 lines.
-pub fn load_diff(repo: str, hash: str) -> Result<bloodline.DiffData, str> needs { std.sys.Process } {
+pub fn load_diff(repo: str, hash: str) -> Result<holygit.DiffData, str> needs { std.sys.Process } {
     if !is_hex(hash) {
         return Result.Err { error: "invalid commit hash".clone() }
     }
@@ -463,7 +463,7 @@ pub fn load_diff(repo: str, hash: str) -> Result<bloodline.DiffData, str> needs 
     let all: Vec<str> = text.lines()
     if all.len() > DIFF_LINE_CAP {
         let capped: Vec<str> = all.slice(0u64, DIFF_LINE_CAP)
-        return Result.Ok { value: bloodline.DiffData { lines: capped, truncated: true } }
+        return Result.Ok { value: holygit.DiffData { lines: capped, truncated: true } }
     }
-    Result.Ok { value: bloodline.DiffData { lines: all, truncated: false } }
+    Result.Ok { value: holygit.DiffData { lines: all, truncated: false } }
 }

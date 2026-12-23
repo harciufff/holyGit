@@ -1,26 +1,26 @@
-# Bloodline — AGENTS.md
+# holyGit — AGENTS.md
 
 This file is the complete project brief for any coding agent working on
-Bloodline, regardless of which agent, model, or harness you are. Read it fully
+holyGit, regardless of which agent, model, or harness you are. Read it fully
 before writing code. If anything here conflicts with a later instruction from
 the maintainer (Harjeet), the later instruction wins; update this file in the
 same commit so it never goes stale.
 
-## What Bloodline is
+## What holyGit is
 
-Bloodline is a read-mostly Git graph visualizer TUI written in
+holyGit is a read-mostly Git graph visualizer TUI written in
 [Blood](https://github.com/anomalyco/blood), built for a developer whose AI
 agents do the committing. The human supervises: watches what landed on
 `main`, checks which worktrees are alive, reads a diff, and occasionally
 reverts something. That is the whole product.
 
-Bloodline is **not** a Git client. It does not stage, commit, stash, rebase,
+holyGit is **not** a Git client. It does not stage, commit, stash, rebase,
 blame, resolve conflicts, manage pull requests, or run a kanban board. Those
 jobs belong to the agents and to Git itself. Every feature request gets one
 question first: *does this help the human see what the agents did?* If not,
 it is bloat and it does not go in.
 
-The name is the idea: the commit graph is a bloodline, and it is written in
+The name is the idea: the commit graph is a holygit, and it is written in
 Blood.
 
 ## Environment: Arch sandbox, Linux + macOS targets
@@ -34,7 +34,7 @@ This split matters; do not blur it.
   Blood supports Linux arm64 (glibc 2.27+, Clang 16+) and macOS 15+ on Apple
   Silicon, but a Linux binary does not run on macOS.
 - **Targets: Linux and macOS, both first-class.** Linux is not a dev-only
-  stepping stone: Bloodline must run properly on Linux (the maintainer uses
+  stepping stone: holyGit must run properly on Linux (the maintainer uses
   it there daily, inside the VM and beyond) and on macOS Apple Silicon,
   Ghostty on both. The sandbox fully verifies the Linux build; it cannot
   verify the macOS build or host Ghostty rendering. The deliverable
@@ -61,7 +61,7 @@ This split matters; do not blur it.
   several AI agents running in parallel, typically one worktree per agent.
 - He looks at the graph and almost nothing else. In other clients he hides
   the branch panel and the details panel because they are visual noise.
-  Bloodline therefore has **no sidebar, no fixed side panels, ever**. Two
+  holyGit therefore has **no sidebar, no fixed side panels, ever**. Two
   full-screen views and a one-line status bar. That is the layout.
 - Theme and visual calm are a priority, not decoration: the graph is the
   thing he stares at, so it has to be beautiful. "Calm and expensive, like a
@@ -108,7 +108,7 @@ accordingly:
 
 ## Execution model: parallel lanes, 1-hour timebox
 
-Bloodline is built by parallel agents, not one agent working sequentially.
+holyGit is built by parallel agents, not one agent working sequentially.
 The default run is a **60-minute wall-clock timebox to a runnable MVP**.
 Estimates in hours are a smell: if the work does not fit, cut scope using
 the cut list below, never extend the clock silently.
@@ -130,7 +130,7 @@ the cut list below, never extend the clock silently.
   - `lane/worktrees` — worktree cards view, conflict warning, jump to
     filtered graph. Mock fixtures first, real data when `lane/git` lands.
   - `lane/diff` — diff view, revert confirmation modal, undo of
-    Bloodline's own actions, error surfacing.
+    holyGit's own actions, error surfacing.
 - Before launching, the coordinator checks the sandbox can hold 5 agents
   (CPU/RAM/disk). If it truly cannot, run 3 lanes (merge shell into graph,
   diff into git) and state why in one line. Do not ask the maintainer.
@@ -189,7 +189,7 @@ dimmed key hints. One help overlay on `?`. Nothing else on screen.
   surviving commit.
 - Keys: `j`/`k` move, `g`/`G` top/bottom, `Ctrl-d`/`Ctrl-u` half page,
   `/` fuzzy search over subjects (and hashes), `y` copy full hash to
-  clipboard, `Enter` open diff, `r` revert, `u` undo last Bloodline action,
+  clipboard, `Enter` open diff, `r` revert, `u` undo last holyGit action,
   `Tab` worktrees, `?` help, `q` quit.
 
 ### View 2: Worktrees
@@ -219,16 +219,16 @@ dimmed key hints. One help overlay on `?`. Nothing else on screen.
 
 ### Safety (non-negotiable)
 
-- Bloodline is read-mostly. The only writes are revert and undo-of-own-action.
+- holyGit is read-mostly. The only writes are revert and undo-of-own-action.
 - `r` shows a confirmation modal with the exact command
   (`git revert --no-edit <hash>`) before running anything. Merge commits get
   an explicit note that reverting a merge needs `-m 1` and is refused in the
   MVP with a clear message.
-- `u` undoes the last action Bloodline itself performed (e.g. revert the
+- `u` undoes the last action holyGit itself performed (e.g. revert the
   revert) and reports what it did in the status bar. No general undo of
   other tools' work.
 - **No `reset --hard`, no force anything, anywhere in the codebase.**
-- Reads must never take Git's index lock, and Bloodline must keep working
+- Reads must never take Git's index lock, and holyGit must keep working
   while agents run Git commands in the same repo concurrently. Prefer
   plumbing commands and `--no-optional-locks` where applicable.
 - If Git fails (not a repo, corrupt state, missing binary), show the error
@@ -287,7 +287,7 @@ theme choice, Windows support, plugin system, telemetry, accounts.
 
 - Small, logical commits with conventional-commit subjects
   (`feat:`, `fix:`, `test:`, `docs:`, `chore:`). The maintainer watches this
-  repo's graph in Bloodline itself; keep history readable.
+  repo's graph in holyGit itself; keep history readable.
 - Before claiming something works: run it. `blood check`, `blood test`, and
   for UI changes, a headless render or screenshot in the report.
 - Reports to the maintainer: what changed, what you verified and how, what

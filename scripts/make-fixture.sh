@@ -1,13 +1,13 @@
 #!/bin/sh
-# Creates a throwaway Bloodline fixture repo: main + two worktrees + merge + dirty files.
+# Creates a throwaway holyGit fixture repo: main + two worktrees + merge + dirty files.
 # Portable POSIX sh; uses /tmp only.
 set -eu
-ROOT="${1:-/tmp/bloodline-fixture}"
+ROOT="${1:-/tmp/holygit-fixture}"
 rm -rf "$ROOT" "$ROOT-wt-a" "$ROOT-wt-b"
 mkdir -p "$ROOT"
 cd "$ROOT"
 git init -q -b main
-git config user.email "fixture@bloodline.local"
+git config user.email "fixture@holygit.local"
 git config user.name "Fixture"
 printf 'one\n' > a.txt
 git add a.txt

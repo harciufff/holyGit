@@ -1,14 +1,14 @@
 /// Headless tests for the shell lane: status bar, overlays, keys, search, revert modal.
-namespace bloodline.shell
+namespace holygit.shell
 
-priv fn mk_state() -> bloodline.AppState {
-    let s = bloodline.AppState.new("/tmp/bloodline-fixture")
-    s.repo_name = "bloodline-fixture"
+priv fn mk_state() -> holygit.AppState {
+    let s = holygit.AppState.new("/tmp/holygit-fixture")
+    s.repo_name = "holygit-fixture"
     s.branch = "main"
     s.ahead = 1
     s.behind = 0
-    s.commits = bloodline.fixture_commits()
-    s.worktrees = bloodline.fixture_worktrees()
+    s.commits = holygit.fixture_commits()
+    s.worktrees = holygit.fixture_worktrees()
     s
 }
 
@@ -22,9 +22,9 @@ priv fn ctrl(code: u32) -> terminal.Event {
 
 test "shell graph draw shows status bar repo branch and ahead behind" {
     let s = mk_state()
-    let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+    let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
     app.draw { mut v => draw(s, mut v) }
-    assert app.contains("bloodline-fixture")
+    assert app.contains("holygit-fixture")
     assert app.contains("main")
     assert app.contains("↑1 ↓0")
 }
@@ -33,14 +33,14 @@ test "shell help overlay opens on question mark and closes" {
     let s = mk_state()
     provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('?')) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.Help
-        let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+        assert s.overlay == holygit.Overlay.Help
+        let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
         app.draw { mut v => draw(s, mut v) }
-        assert app.contains("Bloodline keys")
+        assert app.contains("holyGit keys")
         assert app.contains("revert")
         assert app.contains("close help")
         assert on_key(mut s, key('?')) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.None
+        assert s.overlay == holygit.Overlay.None
     }
 }
 
@@ -48,7 +48,7 @@ test "shell search overlay types and applies filter" {
     let s = mk_state()
     provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('/')) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.Search
+        assert s.overlay == holygit.Overlay.Search
         assert on_key(mut s, key('g')) == tui.Action.Redraw
         assert on_key(mut s, key('r')) == tui.Action.Redraw
         assert on_key(mut s, key('a')) == tui.Action.Redraw
@@ -56,15 +56,15 @@ test "shell search overlay types and applies filter" {
         assert on_key(mut s, key('h')) == tui.Action.Redraw
         assert s.search == "graph"
         assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.None
+        assert s.overlay == holygit.Overlay.None
         assert s.filter == "graph"
         assert s.selected == 0u64
-        let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+        let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
         app.draw { mut v => draw(s, mut v) }
         assert app.contains("filter: graph")
         // Esc in worktrees clears the filter.
         assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
-        assert s.view == bloodline.View.Worktrees
+        assert s.view == holygit.View.Worktrees
         assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
         assert s.filter == ""
     }
@@ -79,7 +79,7 @@ test "shell search backspace and escape cancel" {
         assert on_key(mut s, key(terminal.KEY_BACKSPACE)) == tui.Action.Redraw
         assert s.search == "a"
         assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.None
+        assert s.overlay == holygit.Overlay.None
         assert s.search == ""
         assert s.filter == ""
     }
@@ -89,15 +89,15 @@ test "shell confirm revert modal shows exact command and cancel closes" {
     let s = mk_state()
     provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('r')) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.ConfirmRevert
+        assert s.overlay == holygit.Overlay.ConfirmRevert
         assert s.diff_hash == "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
-        let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+        let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
         app.draw { mut v => draw(s, mut v) }
         assert app.contains("git revert --no-edit a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")
         assert app.contains("y confirm")
         assert app.contains("n cancel")
         assert on_key(mut s, key('n')) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.None
+        assert s.overlay == holygit.Overlay.None
     }
 }
 
@@ -108,7 +108,7 @@ test "shell revert on merge commit is refused with a clear message" {
         assert s.selected == 1u64
         // b2c3... has two parents in the fixture.
         assert on_key(mut s, key('r')) == tui.Action.Redraw
-        assert s.overlay == bloodline.Overlay.None
+        assert s.overlay == holygit.Overlay.None
         assert s.status_error
         assert s.status.contains("Merge commits cannot be reverted")
     }
@@ -132,18 +132,18 @@ test "shell navigation tab diff and quit keys" {
         assert s.selected == 0u64
         // Enter on the fake (non-repo) path reports an error and stays in the graph.
         assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
-        assert s.view == bloodline.View.Graph
+        assert s.view == holygit.View.Graph
         assert s.status_error
         // Diff view: q returns to the graph with selection intact.
-        s.view = bloodline.View.Diff
+        s.view = holygit.View.Diff
         assert on_key(mut s, key('q')) == tui.Action.Redraw
-        assert s.view == bloodline.View.Graph
+        assert s.view == holygit.View.Graph
         assert s.selected == 0u64
         assert !s.quit
         assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
-        assert s.view == bloodline.View.Worktrees
+        assert s.view == holygit.View.Worktrees
         assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
-        assert s.view == bloodline.View.Graph
+        assert s.view == holygit.View.Graph
         assert on_key(mut s, key('q')) == tui.Action.Quit
         assert s.quit
     }
@@ -151,12 +151,12 @@ test "shell navigation tab diff and quit keys" {
 
 test "shell worktrees enter jumps to filtered graph" {
     let s = mk_state()
-    s.view = bloodline.View.Worktrees
+    s.view = holygit.View.Worktrees
     provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('j')) == tui.Action.Redraw
         assert s.wt_selected == 1u64
         assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
-        assert s.view == bloodline.View.Graph
+        assert s.view == holygit.View.Graph
         assert s.filter == "lane/graph"
         assert s.selected == 0u64
     }

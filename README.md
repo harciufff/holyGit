@@ -1,4 +1,6 @@
-# Bloodline
+# holyGit
+
+> your agents commit the sins. holyGit shows you the graph.
 
 A read-mostly Git graph visualizer TUI written in [Blood](https://github.com/anomalyco/blood), for a developer whose AI agents do the committing. See `AGENTS.md` for the full spec.
 
@@ -14,13 +16,13 @@ export PATH="$HOME/.blood/bin:$PATH"
 Linux:
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH"; blood build bloodline.main -o ./bloodline && ./bloodline /path/to/repo
+export PATH="$HOME/.blood/bin:$PATH"; blood build holygit.main -o ./holy && ./holy /path/to/repo
 ```
 
 macOS (Apple Silicon, same command; rebuild there — a Linux binary does not run on macOS):
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH"; blood build bloodline.main -o ./bloodline && ./bloodline /path/to/repo
+export PATH="$HOME/.blood/bin:$PATH"; blood build holygit.main -o ./holy && ./holy /path/to/repo
 ```
 
 Pass the repo path as the first argument (or run from inside the repo with no argument). `q` quits, `Ctrl-C` quits.
@@ -39,7 +41,7 @@ Tests: `blood check && blood test` (headless, no terminal needed). They create t
 | `y` | copy full hash (OSC 52) | | |
 | `Enter` | open diff | filter graph to branch | |
 | `r` | revert confirmation modal | | |
-| `u` | undo Bloodline's own last revert | | |
+| `u` | undo holyGit's own last revert | | |
 | `R` | refresh | refresh | |
 | `Esc` | clear filter | clear filter | back to graph |
 | `?` | help | help | |
@@ -47,7 +49,7 @@ Tests: `blood check && blood test` (headless, no terminal needed). They create t
 
 ## Safety model
 
-- Read-mostly. The only writes are `git revert --no-edit <hash>` (after a confirmation modal showing the exact command) and `u`, which reverts the revert commit Bloodline itself just made.
+- Read-mostly. The only writes are `git revert --no-edit <hash>` (after a confirmation modal showing the exact command) and `u`, which reverts the revert commit holyGit itself just made.
 - Merge commits are refused with a clear message (reverting a merge needs `-m 1`, not in the MVP).
 - No `reset --hard`, no force, no destructive command exists anywhere in the codebase.
 - Git failures (not a repo, missing binary, bad hash) are surfaced in the status bar; the UI stays alive.
@@ -57,13 +59,17 @@ Tests: `blood check && blood test` (headless, no terminal needed). They create t
 
 Two full-screen views and a one-line status bar; no sidebars. No emoji. Lane colors come from a fixed six-color palette, stable per lane column.
 
+## Binary name
+
+The built binary is `holy` (`blood build holygit.main -o ./holy`).
+
 ## Blood version and workarounds
 
 Pinned Blood: **0.0.20** (repo commit `78fbca7d3a2039fabeca2322023fe77c1a821568`).
 
 No compiler breakages to report, so `repros/` is empty. Two deliberate workarounds, all in lane code (grep `BLOOD-WORKAROUND`):
 
-- `// BLOOD-WORKAROUND:` none required. `bloodline.filtered_commits` originally returned empty for an empty filter; fixed at contract level instead of worked around.
+- `// BLOOD-WORKAROUND:` none required. `holygit.filtered_commits` originally returned empty for an empty filter; fixed at contract level instead of worked around.
 - Subprocess capture uses `std.sys.Process.run_status` with `provide { std.sys.SystemProcess }`; this is the supported API, not a workaround.
 
 ## Cut at the 60-minute timebox

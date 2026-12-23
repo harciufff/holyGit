@@ -1,6 +1,6 @@
-/// Tests for `bloodline.git`: pure parsers on recorded output plus a live throwaway repo
+/// Tests for `holygit.git`: pure parsers on recorded output plus a live throwaway repo
 /// under /tmp. Never touches any real repository.
-namespace bloodline.git_tests
+namespace holygit.git_tests
 
 priv fn sh(script: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
     let cmd = std.sys.command("/bin/sh")
@@ -24,7 +24,7 @@ test "parse_log parses linear commits with unicode, pipes and cleaned refs" {
     let h1 = "1111111111111111111111111111111111111111"
     let h0 = "0000000000000000000000000000000000000000"
     let text = "${h1}\x1f${h0}\x1fHEAD -> main, origin/main, tag: v1.0\x1fHarjeet\x1f1700000000\x1fbranch | unicode ✓ commit\x1e\n${h0}\x1f\x1f\x1fRoot Author\x1f1699999999\x1froot commit\x1e\n"
-    let commits = bloodline.git.parse_log(text)
+    let commits = holygit.git.parse_log(text)
     assert commits.len() == 2u64
     let c = commits[0]
     assert c.hash == h1
@@ -51,7 +51,7 @@ test "parse_log handles merge and octopus commits" {
     let p2 = "cccccccccccccccccccccccccccccccccccccccc"
     let p3 = "dddddddddddddddddddddddddddddddddddddddd"
     let text = "${h}\x1f${p1} ${p2} ${p3}\x1fHEAD -> trunk, tag: v2.0\x1fOcto\x1f1700000100\x1foctopus merge\x1e\n"
-    let commits = bloodline.git.parse_log(text)
+    let commits = holygit.git.parse_log(text)
     assert commits.len() == 1u64
     let c = commits[0]
     assert c.parents.len() == 3u64
@@ -65,10 +65,10 @@ test "parse_log handles merge and octopus commits" {
 
 test "parse_log skips malformed and blank records" {
     let text = "\x1e\n\n\x1e\nbroken\x1fonly\x1e\n"
-    let commits = bloodline.git.parse_log(text)
+    let commits = holygit.git.parse_log(text)
     assert commits.len() == 0u64
     let good = "abababababababababababababababababababab\x1f\x1f\x1fA\x1f1\x1fok\x1e\n"
-    let more = bloodline.git.parse_log("${good}\n\x1e\ngarbage\x1e\n")
+    let more = holygit.git.parse_log("${good}\n\x1e\ngarbage\x1e\n")
     assert more.len() == 1u64
     assert more[0].subject == "ok"
 }
@@ -76,14 +76,14 @@ test "parse_log skips malformed and blank records" {
 test "parse_log preserves surrounding spaces in the subject" {
     let h = "abababababababababababababababababababab"
     let text = "${h}\x1f\x1f\x1fA\x1f1\x1f  spaced subject  \x1e"
-    let commits = bloodline.git.parse_log(text)
+    let commits = holygit.git.parse_log(text)
     assert commits.len() == 1u64
     assert commits[0].subject == "  spaced subject  "
 }
 
 test "parse_worktrees handles main, linked, detached, bare and prunable blocks" {
     let text = "worktree /tmp/repo\nHEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nbranch refs/heads/main\n\nworktree /tmp/repo-wt\nHEAD bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\nbranch refs/heads/feature/x\n\nworktree /tmp/repo-detached\nHEAD cccccccccccccccccccccccccccccccccccccccc\ndetached\n\nworktree /tmp/repo-bare\nHEAD dddddddddddddddddddddddddddddddddddddddd\nbare\n\nworktree /tmp/repo-gone\nHEAD eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\nbranch refs/heads/old\nprunable gitdir file points to non-existent location\n"
-    let wts = bloodline.git.parse_worktrees(text)
+    let wts = holygit.git.parse_worktrees(text)
     assert wts.len() == 5u64
     assert wts[0].path == "/tmp/repo"
     assert wts[0].branch == "main"
@@ -104,22 +104,22 @@ test "parse_worktrees handles main, linked, detached, bare and prunable blocks" 
 
 test "live: thin repo end-to-end against throwaway /tmp fixture" {
     provide { std.sys.SystemProcess } {
-        let root: str = "/tmp/bloodline-git-lane-a-live"
-        let wt: str = "/tmp/bloodline-git-lane-a-wt"
-        let det: str = "/tmp/bloodline-git-lane-a-detached"
-        let empty: str = "/tmp/bloodline-git-lane-a-empty"
+        let root: str = "/tmp/holygit-git-lane-a-live"
+        let wt: str = "/tmp/holygit-git-lane-a-wt"
+        let det: str = "/tmp/holygit-git-lane-a-detached"
+        let empty: str = "/tmp/holygit-git-lane-a-empty"
         let _ = sh("rm -rf ${root} ${wt} ${det} ${empty} && mkdir -p ${root} ${empty}")?
-        let _ = sh("git -C ${root} init -q -b main && git -C ${root} config user.name Bloodline && git -C ${root} config user.email bl@example.com && echo one > ${root}/file.txt && git -C ${root} add file.txt && git -C ${root} commit -q -m 'first: add file' && echo two >> ${root}/file.txt && git -C ${root} commit -q -am 'second: append file'")?
+        let _ = sh("git -C ${root} init -q -b main && git -C ${root} config user.name holyGit && git -C ${root} config user.email bl@example.com && echo one > ${root}/file.txt && git -C ${root} add file.txt && git -C ${root} commit -q -m 'first: add file' && echo two >> ${root}/file.txt && git -C ${root} commit -q -am 'second: append file'")?
         let _ = sh("git -C ${root} worktree add -q -b feature ${wt} HEAD && git -C ${wt} checkout -q -b other HEAD~1 && echo feature > ${wt}/feature.txt && git -C ${wt} add feature.txt && git -C ${wt} commit -q -m 'feature: add feature'")?
         let _ = sh("git -C ${root} worktree add -q --detach ${det} HEAD")?
         let _ = sh("git -C ${empty} init -q -b main")?
 
         // load_commits
-        let commits = match bloodline.git.load_commits(root) {
+        let commits = match holygit.git.load_commits(root) {
             Result.Ok { value } => value,
             Result.Err { error } => {
                 assert false
-                Vec.new<bloodline.Commit>()
+                Vec.new<holygit.Commit>()
             },
         }
         assert commits.len() >= 3u64
@@ -134,17 +134,17 @@ test "live: thin repo end-to-end against throwaway /tmp fixture" {
         assert found_second
 
         // Empty repo is Ok(empty), not Err.
-        match bloodline.git.load_commits(empty) {
+        match holygit.git.load_commits(empty) {
             Result.Ok { value } => assert value.len() == 0u64,
             Result.Err { .. } => assert false,
         }
 
         // load_worktrees
-        let wts = match bloodline.git.load_worktrees(root) {
+        let wts = match holygit.git.load_worktrees(root) {
             Result.Ok { value } => value,
             Result.Err { .. } => {
                 assert false
-                Vec.new<bloodline.WorktreeInfo>()
+                Vec.new<holygit.WorktreeInfo>()
             },
         }
         assert wts.len() == 3u64
@@ -174,11 +174,11 @@ test "live: thin repo end-to-end against throwaway /tmp fixture" {
 
         // dirty counts on a worktree
         let _ = sh("echo dirty >> ${wt}/feature.txt && echo untracked > ${wt}/new.txt")?
-        let wts2 = match bloodline.git.load_worktrees(root) {
+        let wts2 = match holygit.git.load_worktrees(root) {
             Result.Ok { value } => value,
             Result.Err { .. } => {
                 assert false
-                Vec.new<bloodline.WorktreeInfo>()
+                Vec.new<holygit.WorktreeInfo>()
             },
         }
         for w in wts2 {
@@ -189,24 +189,24 @@ test "live: thin repo end-to-end against throwaway /tmp fixture" {
         }
 
         // load_repo_info
-        let info = match bloodline.git.load_repo_info(root) {
+        let info = match holygit.git.load_repo_info(root) {
             Result.Ok { value } => value,
             Result.Err { .. } => {
                 assert false
-                bloodline.RepoInfo { branch: "".clone(), ahead: 0u64, behind: 0u64 }
+                holygit.RepoInfo { branch: "".clone(), ahead: 0u64, behind: 0u64 }
             },
         }
         assert info.branch == "main"
         assert info.ahead == 0u64 && info.behind == 0u64
 
         // load_diff
-        let head = expect_ok_str(bloodline.git.run_git(root, ["rev-parse".clone(), "HEAD".clone()]))
+        let head = expect_ok_str(holygit.git.run_git(root, ["rev-parse".clone(), "HEAD".clone()]))
         let hash = std.text.trim(head)
-        let diff = match bloodline.git.load_diff(root, hash) {
+        let diff = match holygit.git.load_diff(root, hash) {
             Result.Ok { value } => value,
             Result.Err { .. } => {
                 assert false
-                bloodline.DiffData { lines: Vec.new(), truncated: false }
+                holygit.DiffData { lines: Vec.new(), truncated: false }
             },
         }
         assert !diff.truncated
@@ -218,21 +218,21 @@ test "live: thin repo end-to-end against throwaway /tmp fixture" {
         assert saw_plus
 
         // Option injection and non-hex are rejected.
-        match bloodline.git.load_diff(root, "--evil".clone()) {
+        match holygit.git.load_diff(root, "--evil".clone()) {
             Result.Err { .. } => assert true,
             Result.Ok { .. } => assert false,
         }
-        match bloodline.git.load_diff(root, "zzzz".clone()) {
+        match holygit.git.load_diff(root, "zzzz".clone()) {
             Result.Err { .. } => assert true,
             Result.Ok { .. } => assert false,
         }
 
         // Non-repo path errors rather than crashing.
-        let _ = sh("mkdir -p /tmp/bloodline-git-lane-a-notrepo")?
-        match bloodline.git.load_repo_info("/tmp/bloodline-git-lane-a-notrepo") {
+        let _ = sh("mkdir -p /tmp/holygit-git-lane-a-notrepo")?
+        match holygit.git.load_repo_info("/tmp/holygit-git-lane-a-notrepo") {
             Result.Err { .. } => assert true,
             Result.Ok { .. } => assert false,
         }
-        let _ = sh("rm -rf ${root} ${wt} ${det} ${empty} /tmp/bloodline-git-lane-a-notrepo")?
+        let _ = sh("rm -rf ${root} ${wt} ${det} ${empty} /tmp/holygit-git-lane-a-notrepo")?
     }
 }

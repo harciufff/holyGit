@@ -1,5 +1,5 @@
 /// Worktrees view (Lane D, `lane/worktrees`).
-namespace bloodline.view_worktrees
+namespace holygit.view_worktrees
 
 /// Stable lane palette index derived from a branch name (pure, no allocation).
 priv fn lane_index(branch: str) -> u64 {
@@ -24,7 +24,7 @@ pub fn relative_time(now_secs: i64, ts: i64) -> str {
 }
 
 /// Compact dirty-state summary, e.g. `● 1 staged  ~ 2 unstaged  ? 1 untracked`.
-priv fn dirty_summary(w: bloodline.WorktreeInfo) -> str {
+priv fn dirty_summary(w: holygit.WorktreeInfo) -> str {
     let out: str = "".clone()
     if w.staged > 0u64 {
         out.push("● ${w.staged} staged")
@@ -41,7 +41,7 @@ priv fn dirty_summary(w: bloodline.WorktreeInfo) -> str {
 }
 
 /// Indices of worktrees in display order: main worktree first, then most recently active.
-priv fn sorted_indices(wts: Vec<bloodline.WorktreeInfo>) -> Vec<u64> {
+priv fn sorted_indices(wts: Vec<holygit.WorktreeInfo>) -> Vec<u64> {
     let idx: Vec<u64> = Vec.with_capacity(wts.len())
     for i in 0..wts.len() {
         idx.push(i)
@@ -60,7 +60,7 @@ priv fn sorted_indices(wts: Vec<bloodline.WorktreeInfo>) -> Vec<u64> {
     idx
 }
 
-pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let th = v.theme()
     let cols: u16 = v.width()
     let show_path: bool = cols >= 80u16
@@ -83,7 +83,7 @@ pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
                     let sel: bool = i == s.wt_selected
                     let w = s.worktrees[i]
                     let branch: str = if w.detached { "(detached)" } else { w.branch.clone() }
-                    let lc: tui.Color = bloodline.lane_color(lane_index(branch))
+                    let lc: tui.Color = holygit.lane_color(lane_index(branch))
                     let dirty: str = dirty_summary(w)
                     let rel: str = relative_time(now_secs, w.last_time)
                     let bg: tui.Color = if sel { th.selected } else { th.raised }
@@ -152,7 +152,7 @@ pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
 
 /// Whether two worktrees have dirty files overlapping (conflict warning).
 /// Cut from MVP: WorktreeInfo carries only counts, not changed paths, so conservatively false.
-pub fn has_conflict(a: bloodline.WorktreeInfo, b: bloodline.WorktreeInfo) -> bool {
+pub fn has_conflict(a: holygit.WorktreeInfo, b: holygit.WorktreeInfo) -> bool {
     let _ = a
     let _ = b
     false

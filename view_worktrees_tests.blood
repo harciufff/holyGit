@@ -1,12 +1,12 @@
-namespace bloodline.view_worktrees
+namespace holygit.view_worktrees
 
-priv fn fixture_state() -> bloodline.AppState {
-    let s = bloodline.AppState.new("/tmp/bloodline-fixture")
-    s.worktrees = bloodline.fixture_worktrees()
+priv fn fixture_state() -> holygit.AppState {
+    let s = holygit.AppState.new("/tmp/holygit-fixture")
+    s.worktrees = holygit.fixture_worktrees()
     s
 }
 
-priv fn first_row_with(app: tui.TestApp<bloodline.Msg>, needle: str) -> u64 {
+priv fn first_row_with(app: tui.TestApp<holygit.Msg>, needle: str) -> u64 {
     for r in 0..40u64 {
         if app.row(r).contains(needle) {
             return r
@@ -17,13 +17,13 @@ priv fn first_row_with(app: tui.TestApp<bloodline.Msg>, needle: str) -> u64 {
 
 test "worktrees cards render branch path dirty and subject" {
     let s = fixture_state()
-    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(100u16, 30u16)
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     app.tick(1_766_500_100_000_000_000u64)
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("Worktrees")
     assert app.contains("main") && app.contains("lane/graph") && app.contains("lane/git")
-    assert app.contains("/tmp/bloodline-fixture-lanes/graph")
-    assert app.contains("/tmp/bloodline-fixture")
+    assert app.contains("/tmp/holygit-fixture-lanes/graph")
+    assert app.contains("/tmp/holygit-fixture")
     assert app.contains("feat: merge lane/graph into main")
     assert app.contains("fix: lane colors stable per branch")
     assert app.contains("docs: initial commit")
@@ -35,11 +35,11 @@ test "worktrees cards render branch path dirty and subject" {
 
 test "main worktree card is first" {
     let s = fixture_state()
-    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(100u16, 30u16)
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app.draw { v => draw(s, mut v) }
-    let main_row: u64 = first_row_with(app, "/tmp/bloodline-fixture ")
-    let main_row2: u64 = first_row_with(app, "/tmp/bloodline-fixture")
-    let graph_row: u64 = first_row_with(app, "/tmp/bloodline-fixture-lanes/graph")
+    let main_row: u64 = first_row_with(app, "/tmp/holygit-fixture ")
+    let main_row2: u64 = first_row_with(app, "/tmp/holygit-fixture")
+    let graph_row: u64 = first_row_with(app, "/tmp/holygit-fixture-lanes/graph")
     assert main_row2 < graph_row
     let _ = main_row
     let header: u64 = first_row_with(app, "Worktrees")
@@ -49,13 +49,13 @@ test "main worktree card is first" {
 test "selected card is visually distinguishable and moves with wt_selected" {
     let s = fixture_state()
     s.wt_selected = 0u64
-    let app0: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(100u16, 30u16)
+    let app0: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app0.draw { v => draw(s, mut v) }
     assert app0.contains("▌")
     assert first_row_with(app0, "▌") == first_row_with(app0, "main")
 
     s.wt_selected = 1u64
-    let app1: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(100u16, 30u16)
+    let app1: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app1.draw { v => draw(s, mut v) }
     let sel_row: u64 = first_row_with(app1, "▌")
     assert sel_row < 9999u64
@@ -65,31 +65,31 @@ test "selected card is visually distinguishable and moves with wt_selected" {
 
 test "narrow 60 col keeps branch names and drops path" {
     let s = fixture_state()
-    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(60u16, 24u16)
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(60u16, 24u16)
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("main")
     assert app.contains("lane/graph")
     assert app.contains("lane/git")
-    assert !app.contains("/tmp/bloodline-fixture-lanes/graph")
+    assert !app.contains("/tmp/holygit-fixture-lanes/graph")
     assert app.contains("feat: merge lane/graph into main")
 }
 
 test "empty worktree list shows calm empty message" {
-    let s = bloodline.AppState.new("/tmp/empty")
-    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+    let s = holygit.AppState.new("/tmp/empty")
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("Worktrees")
     assert app.contains("No worktrees")
 }
 
 test "detached worktree shows detached label" {
-    let s = bloodline.AppState.new("/tmp/empty")
-    s.worktrees.push(bloodline.WorktreeInfo {
+    let s = holygit.AppState.new("/tmp/empty")
+    s.worktrees.push(holygit.WorktreeInfo {
         branch: "".clone(), path: "/tmp/empty-detached".clone(), is_main: false,
         ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0,
         last_subject: "chore: detached head".clone(), last_time: 1766500000, detached: true,
     })
-    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("(detached)")
     assert app.contains("chore: detached head")
@@ -105,7 +105,7 @@ test "relative_time formatting" {
 }
 
 test "has_conflict is conservatively false" {
-    let wts = bloodline.fixture_worktrees()
+    let wts = holygit.fixture_worktrees()
     assert !has_conflict(wts[0], wts[1])
     assert !has_conflict(wts[1], wts[2])
 }

@@ -1,5 +1,5 @@
 /// Diff + safety lane (Lane E, `lane/diff`). Full-screen diff view and revert/undo safety.
-namespace bloodline.view_diff
+namespace holygit.view_diff
 
 priv fn is_header_line(line: str) -> bool {
     std.text.starts_with(line, "diff --git")
@@ -25,8 +25,8 @@ priv fn short_hash(hash: str) -> str {
     if hash.len() > 7u64 { hash[0u64..7u64].clone() } else { hash.clone() }
 }
 
-pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
-    let th: bloodline.Theme = bloodline.Theme.from_tui(v.theme())
+pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
+    let th: holygit.Theme = holygit.Theme.from_tui(v.theme())
     let rows = v.height()
     let body_rows: u64 = if rows > 2u16 { (rows - 2u16).to_u64() } else { 0u64 }
 
@@ -168,7 +168,7 @@ pub fn perform_revert(repo: str, hash: str) -> Result<str, str> needs { std.sys.
     }
 }
 
-/// Undo Bloodline's own last revert by reverting the revert commit it produced.
+/// Undo holyGit's own last revert by reverting the revert commit it produced.
 pub fn perform_undo(repo: str, hash: str) -> Result<str, str> needs { std.sys.Process } {
     if !valid_commit_hash(hash) {
         return Result.Err("invalid commit hash".clone())

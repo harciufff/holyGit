@@ -1,5 +1,5 @@
 /// Shell lane (Lane C, `lane/shell`): runtime, theme, status bar, keys, overlays, refresh.
-namespace bloodline.shell
+namespace holygit.shell
 
 // ---------------------------------------------------------------------------
 // Small pure helpers
@@ -83,20 +83,20 @@ priv fn copy_osc52(hash: str) -> bool needs { std.sys.Stdio } {
 // Visible commits (mirrors the graph view's filter semantics)
 // ---------------------------------------------------------------------------
 
-priv fn visible_count(s: bloodline.AppState) -> u64 {
-    if s.filter.len() == 0 { s.commits.len() } else { bloodline.filtered_commits(s).len() }
+priv fn visible_count(s: holygit.AppState) -> u64 {
+    if s.filter.len() == 0 { s.commits.len() } else { holygit.filtered_commits(s).len() }
 }
 
-priv fn visible_commit(s: bloodline.AppState, idx: u64) -> Option<bloodline.Commit> {
+priv fn visible_commit(s: holygit.AppState, idx: u64) -> Option<holygit.Commit> {
     if s.filter.len() == 0 {
         if idx < s.commits.len() { return Option.Some(s.commits[idx].clone()) }
         return Option.None
     }
-    let list = bloodline.filtered_commits(s)
+    let list = holygit.filtered_commits(s)
     if idx < list.len() { Option.Some(list[idx].clone()) } else { Option.None }
 }
 
-priv fn visible_index_of(s: bloodline.AppState, hash: str) -> Option<u64> {
+priv fn visible_index_of(s: holygit.AppState, hash: str) -> Option<u64> {
     if hash.len() == 0 { return Option.None }
     if s.filter.len() == 0 {
         let n = s.commits.len()
@@ -105,7 +105,7 @@ priv fn visible_index_of(s: bloodline.AppState, hash: str) -> Option<u64> {
         }
         return Option.None
     }
-    let list = bloodline.filtered_commits(s)
+    let list = holygit.filtered_commits(s)
     let n = list.len()
     for i in 0..n {
         if list[i].hash == hash { return Option.Some(i) }
@@ -113,7 +113,7 @@ priv fn visible_index_of(s: bloodline.AppState, hash: str) -> Option<u64> {
     Option.None
 }
 
-priv fn clamp_selection(mut s: bloodline.AppState) {
+priv fn clamp_selection(mut s: holygit.AppState) {
     let n = visible_count(s)
     if n == 0 {
         s.selected = 0
@@ -122,7 +122,7 @@ priv fn clamp_selection(mut s: bloodline.AppState) {
     }
 }
 
-priv fn page_size(s: bloodline.AppState) -> u64 {
+priv fn page_size(s: holygit.AppState) -> u64 {
     let p = s.page_rows / 2
     if p == 0 { 1 } else { p }
 }
@@ -132,7 +132,7 @@ priv fn page_size(s: bloodline.AppState) -> u64 {
 // ---------------------------------------------------------------------------
 
 /// Reload repo data (commits, worktrees, repo info) into the state; never crashes.
-pub fn refresh(mut s: bloodline.AppState) needs { std.sys.Process } {
+pub fn refresh(mut s: holygit.AppState) needs { std.sys.Process } {
     let before_hash = match visible_commit(s, s.selected) {
         Option.Some(c) => c.hash.clone(),
         Option.None => "",
@@ -142,7 +142,7 @@ pub fn refresh(mut s: bloodline.AppState) needs { std.sys.Process } {
     s.repo_name = repo_name_raw
 
     let commits_err = ""
-    match bloodline.git.load_commits(s.repo) {
+    match holygit.git.load_commits(s.repo) {
         Result.Ok { value } => {
             s.commits = move value
         },
@@ -151,7 +151,7 @@ pub fn refresh(mut s: bloodline.AppState) needs { std.sys.Process } {
         },
     }
 
-    match bloodline.git.load_repo_info(s.repo) {
+    match holygit.git.load_repo_info(s.repo) {
         Result.Ok { value } => {
             s.branch = value.branch
             s.ahead = value.ahead
@@ -164,7 +164,7 @@ pub fn refresh(mut s: bloodline.AppState) needs { std.sys.Process } {
         },
     }
 
-    match bloodline.git.load_worktrees(s.repo) {
+    match holygit.git.load_worktrees(s.repo) {
         Result.Ok { value } => {
             s.worktrees = move value
         },
@@ -233,15 +233,15 @@ priv fn typed_code(ev: terminal.Event) -> Option<u32> {
     }
 }
 
-priv fn open_help(mut s: bloodline.AppState) -> tui.Action {
-    s.overlay = bloodline.Overlay.Help
+priv fn open_help(mut s: holygit.AppState) -> tui.Action {
+    s.overlay = holygit.Overlay.Help
     .Redraw
 }
 
-priv fn on_confirm_revert(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
+priv fn on_confirm_revert(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
     if tui.matches_chord(tui.chord('y', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
         let hash = s.diff_hash.clone()
-        let result = bloodline.view_diff.perform_revert(s.repo, hash)
+        let result = holygit.view_diff.perform_revert(s.repo, hash)
         match result {
             Result.Ok { value } => {
                 s.last_action = s.diff_hash.clone()
@@ -253,26 +253,26 @@ priv fn on_confirm_revert(mut s: bloodline.AppState, ev: terminal.Event) -> tui.
                 s.status_error = true
             },
         }
-        s.overlay = bloodline.Overlay.None
+        s.overlay = holygit.Overlay.None
         return .Redraw
     }
     if tui.matches_chord(tui.chord('n', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
-        s.overlay = bloodline.Overlay.None
+        s.overlay = holygit.Overlay.None
         return .Redraw
     }
     .None
 }
 
-priv fn on_search_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_search_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action {
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
         s.filter = s.search.clone()
-        s.overlay = bloodline.Overlay.None
+        s.overlay = holygit.Overlay.None
         s.selected = 0
         s.graph_top = 0
         return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
-        s.overlay = bloodline.Overlay.None
+        s.overlay = holygit.Overlay.None
         s.search = ""
         return .Redraw
     }
@@ -291,7 +291,7 @@ priv fn on_search_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Acti
     }
 }
 
-priv fn on_help_key(s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_help_key(s: holygit.AppState, ev: terminal.Event) -> tui.Action {
     let _ = s
     if tui.matches_chord(tui.chord('?', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
         return .Redraw
@@ -299,7 +299,7 @@ priv fn on_help_key(s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
     .None
 }
 
-priv fn do_copy(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Stdio } {
+priv fn do_copy(mut s: holygit.AppState) -> tui.Action needs { std.sys.Stdio } {
     match visible_commit(s, s.selected) {
         Option.Some(c) => {
             let ok = copy_osc52(c.hash)
@@ -316,14 +316,14 @@ priv fn do_copy(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Stdio }
     }
 }
 
-priv fn do_undo(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Process } {
+priv fn do_undo(mut s: holygit.AppState) -> tui.Action needs { std.sys.Process } {
     if s.last_action.len() == 0 {
         s.status = "Nothing to undo"
         s.status_error = false
         return .Redraw
     }
     let hash = s.last_action.clone()
-    let result = bloodline.view_diff.perform_undo(s.repo, hash)
+    let result = holygit.view_diff.perform_undo(s.repo, hash)
     match result {
         Result.Ok { value } => {
             s.last_action = ""
@@ -338,7 +338,7 @@ priv fn do_undo(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Process
     .Redraw
 }
 
-priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
+priv fn on_graph_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
     if tui.matches_chord(tui.chord('q', 0), ev) {
         s.quit = true
         return .Quit
@@ -377,14 +377,14 @@ priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Actio
         return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
-        s.view = bloodline.View.Worktrees
+        s.view = holygit.View.Worktrees
         return .Redraw
     }
     if tui.matches_chord(tui.chord('?', 0), ev) {
         return open_help(mut s)
     }
     if tui.matches_chord(tui.chord('/', 0), ev) {
-        s.overlay = bloodline.Overlay.Search
+        s.overlay = holygit.Overlay.Search
         s.search = ""
         return .Redraw
     }
@@ -394,14 +394,14 @@ priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Actio
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
         match visible_commit(s, s.selected) {
             Option.Some(c) => {
-                let result = bloodline.git.load_diff(s.repo, c.hash)
+                let result = holygit.git.load_diff(s.repo, c.hash)
                 match result {
                     Result.Ok { value } => {
                         s.diff = move value
                         s.diff_hash = c.hash.clone()
                         s.diff_subject = c.subject.clone()
                         s.diff_scroll = 0
-                        s.view = bloodline.View.Diff
+                        s.view = holygit.View.Diff
                         s.status_error = false
                     },
                     Result.Err { error } => {
@@ -424,7 +424,7 @@ priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Actio
                 }
                 s.diff_hash = c.hash.clone()
                 s.diff_subject = c.subject.clone()
-                s.overlay = bloodline.Overlay.ConfirmRevert
+                s.overlay = holygit.Overlay.ConfirmRevert
                 return .Redraw
             },
             Option.None => return .None,
@@ -440,7 +440,7 @@ priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Actio
     .None
 }
 
-priv fn on_worktrees_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_worktrees_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action {
     if tui.matches_chord(tui.chord('q', 0), ev) {
         s.quit = true
         return .Quit
@@ -471,7 +471,7 @@ priv fn on_worktrees_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.A
         if s.wt_selected < n {
             let wt = s.worktrees[s.wt_selected]
             s.filter = wt.branch.clone()
-            s.view = bloodline.View.Graph
+            s.view = holygit.View.Graph
             s.selected = 0
             s.graph_top = 0
             return .Redraw
@@ -479,7 +479,7 @@ priv fn on_worktrees_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.A
         return .None
     }
     if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
-        s.view = bloodline.View.Graph
+        s.view = holygit.View.Graph
         return .Redraw
     }
     if tui.matches_chord(tui.chord('?', 0), ev) {
@@ -488,9 +488,9 @@ priv fn on_worktrees_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.A
     .None
 }
 
-priv fn on_diff_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_diff_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action {
     if tui.matches_chord(tui.chord('q', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
-        s.view = bloodline.View.Graph
+        s.view = holygit.View.Graph
         return .Redraw
     }
     if tui.matches_chord(tui.chord('j', 0), ev) {
@@ -522,7 +522,7 @@ priv fn on_diff_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action
     .None
 }
 
-pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
+pub fn on_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
     // Ctrl-C always quits.
     if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
         s.quit = true
@@ -530,24 +530,24 @@ pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs
     }
 
     // Overlays take precedence over the active view.
-    if s.overlay == bloodline.Overlay.Help {
+    if s.overlay == holygit.Overlay.Help {
         if tui.matches_chord(tui.chord('?', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
-            s.overlay = bloodline.Overlay.None
+            s.overlay = holygit.Overlay.None
             return .Redraw
         }
         return .None
     }
-    if s.overlay == bloodline.Overlay.Search {
+    if s.overlay == holygit.Overlay.Search {
         return on_search_key(mut s, ev)
     }
-    if s.overlay == bloodline.Overlay.ConfirmRevert {
+    if s.overlay == holygit.Overlay.ConfirmRevert {
         return on_confirm_revert(mut s, ev)
     }
 
     match s.view {
-        bloodline.View.Graph => on_graph_key(mut s, ev),
-        bloodline.View.Worktrees => on_worktrees_key(mut s, ev),
-        bloodline.View.Diff => on_diff_key(mut s, ev),
+        holygit.View.Graph => on_graph_key(mut s, ev),
+        holygit.View.Worktrees => on_worktrees_key(mut s, ev),
+        holygit.View.Diff => on_diff_key(mut s, ev),
     }
 }
 
@@ -555,9 +555,9 @@ pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs
 // Drawing
 // ---------------------------------------------------------------------------
 
-fn status_line(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let base = v.theme()
-    let th = bloodline.Theme.from_tui(base)
+    let th = holygit.Theme.from_tui(base)
     let vw = v.width()
     let repo_name = if s.repo_name.len() > 0 { s.repo_name.clone() } else { s.repo.clone() }
     let branch = if s.branch.len() > 0 { s.branch.clone() } else { "-".clone() }
@@ -578,21 +578,21 @@ fn status_line(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
     }
 }
 
-priv fn help_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+priv fn help_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let _ = s
     let vw = v.width()
     let vh = v.height()
     let w = if vw < 58u16 { vw } else { 58u16 }
     let h0 = 17u16
     let h = if vh < h0 { vh } else { h0 }
-    tui.kit.modal(mut v, "help", "Bloodline keys", width: .fixed(w), height: .fixed(h)) { v =>
+    tui.kit.modal(mut v, "help", "holyGit keys", width: .fixed(w), height: .fixed(h)) { v =>
         v.text("j / k       move selection", foreground: .{})
         v.text("g / G       top / bottom")
         v.text("Ctrl-d/u    half page")
         v.text("/           search subjects and hashes")
         v.text("Enter       open diff")
         v.text("r           revert selected commit")
-        v.text("u           undo last Bloodline action")
+        v.text("u           undo last holyGit action")
         v.text("y           copy full hash")
         v.text("Tab         graph <-> worktrees")
         v.text("R           refresh")
@@ -601,7 +601,7 @@ priv fn help_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
     }
 }
 
-priv fn search_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+priv fn search_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let vw = v.width()
     let vh = v.height()
     let w = if vw < 52u16 { vw } else { 52u16 }
@@ -612,12 +612,12 @@ priv fn search_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
     }
 }
 
-priv fn confirm_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+priv fn confirm_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let base = v.theme()
-    let th = bloodline.Theme.from_tui(base)
+    let th = holygit.Theme.from_tui(base)
     let vw = v.width()
     let vh = v.height()
-    let cmd = bloodline.view_diff.revert_command(s.diff_hash)
+    let cmd = holygit.view_diff.revert_command(s.diff_hash)
     let want_w = cmd.len() + 6u64
     let w0 = if want_w > 72u64 { 72u16 } else { want_w.to_u16() }
     let w = if vw < w0 { vw } else { w0 }
@@ -631,23 +631,23 @@ priv fn confirm_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
     }
 }
 
-pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let base = v.theme()
     let _ = base
     v.col_keyed("root", width: .Fill, height: .Fill) { v =>
         v.col_keyed("body", width: .Fill, height: .Fill) { v =>
             match s.view {
-                bloodline.View.Graph => bloodline.view_graph.draw(s, mut v),
-                bloodline.View.Worktrees => bloodline.view_worktrees.draw(s, mut v),
-                bloodline.View.Diff => bloodline.view_diff.draw(s, mut v),
+                holygit.View.Graph => holygit.view_graph.draw(s, mut v),
+                holygit.View.Worktrees => holygit.view_worktrees.draw(s, mut v),
+                holygit.View.Diff => holygit.view_diff.draw(s, mut v),
             }
         }
         status_line(s, mut v)
-        if s.overlay == bloodline.Overlay.Help {
+        if s.overlay == holygit.Overlay.Help {
             help_overlay(s, mut v)
-        } else if s.overlay == bloodline.Overlay.Search {
+        } else if s.overlay == holygit.Overlay.Search {
             search_overlay(s, mut v)
-        } else if s.overlay == bloodline.Overlay.ConfirmRevert {
+        } else if s.overlay == holygit.Overlay.ConfirmRevert {
             confirm_overlay(s, mut v)
         }
     }
