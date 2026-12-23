@@ -78,3 +78,19 @@ No compiler breakages to report, so `repros/` is empty. Two deliberate workaroun
 - Same-file conflict warning between worktrees (`has_conflict` is conservative `false`).
 - Live background polling of `.git` — refresh is on `R` (and on startup); structure left for a wake-channel task.
 - Fuzzy search replaced by case-insensitive substring search over subjects and hashes.
+
+
+## Pixel graph (Kitty graphics, default auto)
+
+In Ghostty (Linux VM and macOS), `./holy [repo]` automatically detects Kitty
+graphics + cell pixels (`CSI 16 t`) and draws the graph gutter as a 2x
+supersampled RGBA image (anti-aliased Bezier merges, centered `●`/`○` dots).
+Text stays the normal TUI.
+
+- `--graph=auto` (default): pixels when Ghostty/Kitty supports it, otherwise
+  silent fallback to the cell renderer.
+- `--graph=pixels`: attempt pixels (falls back if unsupported or no tty).
+- `--graph=cells`: force the cell renderer (byte-identical fallback).
+
+Build/run on Linux and macOS:
+`blood build -o ./holy && ./holy /path/to/repo`

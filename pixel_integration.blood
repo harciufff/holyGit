@@ -1,0 +1,54 @@
+/// Pixel gutter lifecycle: detect, rasterize with cache, transmit/place, delete on view change/exit.
+namespace holygit.pixel_integration
+
+pub const IMAGE_ID: u64 = 31u64
+pub const PLACEMENT_ID: u64 = 1u64
+
+priv fn out(s: str) needs { std.sys.Stdio } {
+    let b: Vec<u8> = Vec.new()
+    for i in 0..s.len() { b.push(s.byte(i)) }
+    try { std.sys.Stdio.write_out(b.slice(0u64, b.len()))? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn hide(mut s: holygit.AppState) needs { std.sys.Stdio } {
+    if s.pixel_shown {
+        out(holygit.pixel_protocol.begin_sync())
+        out(holygit.pixel_protocol.delete_sequence(IMAGE_ID, PLACEMENT_ID))
+        out(holygit.pixel_protocol.end_sync())
+        s.pixel_shown = false
+        s.pixel_key = "".clone()
+    }
+}
+
+pub fn cleanup_sequence() -> str {
+    holygit.pixel_protocol.delete_sequence(IMAGE_ID, PLACEMENT_ID)
+}
+
+pub fn publish(mut s: holygit.AppState, cols: u64, rows: u64) needs { std.sys.Stdio, std.sys.Clock } {
+    if !s.pixel_enabled { return }
+    if s.view != holygit.View.Graph || s.overlay != holygit.Overlay.None {
+        hide(mut s)
+        return
+    }
+    let body_rows = if rows > 1u64 { rows - 1u64 } else { 0u64 }
+    if body_rows == 0u64 { return }
+    let dirty = match holygit.view_dirty.dirty_worktree(s) {
+        Option.Some(w) => if holygit.view_dirty.dirty_total(w) > 0u64 { 1u64 } else { 0u64 },
+        Option.None => 0u64,
+    }
+    let key = "${s.last_data_sig}|${s.graph_top}|${body_rows}|${s.selected}|${s.pixel_cell_w}x${s.pixel_cell_h}|${dirty}|${s.filter}|${s.branch}|${s.show_merged_labels}|${s.commit_total}"
+    if s.pixel_shown && key == s.pixel_key { return }
+    let t0 = std.sys.Clock.now()
+    let img = holygit.pixel_raster.render(s, cols, body_rows, s.graph_top, dirty)
+    let img_cols = img.w / (if s.pixel_cell_w > 0u64 { s.pixel_cell_w } else { 10u64 })
+    let seqs = holygit.pixel_protocol.transmit_place_sequences(img.w, img.h, img_cols, body_rows, IMAGE_ID, PLACEMENT_ID, img.data)
+    out(holygit.pixel_protocol.begin_sync())
+    out(holygit.pixel_protocol.move_cursor(1u64, 1u64))
+    for q in seqs { out(q) }
+    out(holygit.pixel_protocol.end_sync())
+    let t1 = std.sys.Clock.now()
+    s.pixel_last_ms = (t1 - t0) / 1_000_000u64
+    s.pixel_frames += 1u64
+    s.pixel_key = key
+    s.pixel_shown = true
+}

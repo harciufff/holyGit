@@ -1,0 +1,64 @@
+namespace holygit.pixel_integration_tests
+
+priv fn fixture_state() -> holygit.AppState {
+    let s = holygit.AppState.new("/tmp/holygit-fixture")
+    s.repo = "/tmp/holygit-fixture".clone()
+    s.repo_name = "holygit".clone()
+    s.branch = "main".clone()
+    s.ahead = 1u64
+    s.behind = 0u64
+    s.commits = holygit.fixture_commits()
+    s.worktrees = holygit.fixture_worktrees()
+    s
+}
+
+test "graph flags parse auto pixels cells" {
+    assert holygit.parse_cli(["--graph=auto"]).graph_mode == "auto"
+    assert holygit.parse_cli(["--graph=pixels"]).graph_mode == "pixels"
+    assert holygit.parse_cli(["--graph=cells"]).graph_mode == "cells"
+    assert holygit.parse_cli([]).graph_mode == "auto"
+}
+
+test "graph cells mode byte identical to committed unicode snapshot" {
+    provide { std.sys.SystemFs } {
+        let expected = std.sys.Fs.read_text("snapshots/glyphs-unicode-140.txt")?
+        let s = fixture_state()
+        s.glyph_mode = "unicode".clone()
+        let app = tui.TestApp.new<holygit.Msg>(140u16, 24u16)
+        app.tick(1_766_500_100_000_000_000u64)
+        app.draw { mut v => holygit.shell.draw(s, mut v) }
+        let out = "".clone()
+        for r in 0..24u64 {
+            std.text.push(mut out, app.row(r))
+            std.text.push_byte(mut out, '\n')
+        }
+        assert out == expected
+    }
+}
+
+test "pixel raster image geometry matches gutter and viewport" {
+    let s = fixture_state()
+    s.pixel_enabled = true
+    s.pixel_cell_w = 10u64
+    s.pixel_cell_h = 20u64
+    let img = holygit.pixel_raster.render(s, 140u64, 20u64, 0u64, 1u64)
+    assert img.h == 20u64 * 20u64
+    assert img.w > 0u64
+    // Transparent background at the bottom-right corner of the image.
+    let last = (img.h - 1u64) * img.w * 4u64 + (img.w - 1u64) * 4u64
+    assert img.data[last + 3u64] == 0u8
+}
+
+test "pixel hide deletes placement inside synchronized output" {
+    let s = fixture_state()
+    s.pixel_enabled = true
+    s.pixel_shown = true
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        holygit.pixel_integration.hide(mut s)
+        let out = std.sys.Stdio.Capture.stdout_text() ?? ""
+        assert out.contains("\x1b[?2026h")
+        assert out.contains("\x1b_Ga=d,d=I,i=31,p=1\x1b\\")
+        assert out.contains("\x1b[?2026l")
+    }
+    assert !s.pixel_shown
+}

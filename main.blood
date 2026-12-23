@@ -25,6 +25,14 @@ pub fn main() -> u8 {
         let state = AppState.new(cli.repo.clone())
         state.lanes_heavy = cli.lanes_heavy
         state.glyph_mode = cli.glyph_mode.clone()
+        if cli.graph_mode != "cells" {
+            let det = holygit.graphics_probe.detect()
+            if det.supported && det.cell_w > 0u64 && det.cell_h > 0u64 {
+                state.pixel_enabled = true
+                state.pixel_cell_w = det.cell_w
+                state.pixel_cell_h = det.cell_h
+            }
+        }
         if state.glyph_mode == "unicode" {
             let hg = std.os.env("HOLYGIT_GLYPHS") ?? ""
             let nf = std.os.env("NERD_FONT") ?? ""
@@ -40,7 +48,12 @@ pub fn main() -> u8 {
                 }
                 status = tui.run(
                     mut rt, mut state, config, wake, inbox,
-                    { mut s, mut v => shell.draw(s, mut v) },
+                    { mut s, mut v =>
+                    let vw = v.width().to_u64()
+                    let vh = v.height().to_u64()
+                    shell.draw(s, mut v)
+                    if s.pixel_enabled { holygit.pixel_integration.publish(mut s, vw, vh) }
+                },
                     { mut s, move msg => update(mut s, msg) },
                     { mut s, ev, _ => shell.on_key(mut s, ev) },
                 )
@@ -50,11 +63,17 @@ pub fn main() -> u8 {
         } else {
             status = tui.run(
                 mut rt, mut state, config, wake, inbox,
-                { mut s, mut v => shell.draw(s, mut v) },
+                { mut s, mut v =>
+                    let vw = v.width().to_u64()
+                    let vh = v.height().to_u64()
+                    shell.draw(s, mut v)
+                    if s.pixel_enabled { holygit.pixel_integration.publish(mut s, vw, vh) }
+                },
                 { mut s, move msg => update(mut s, msg) },
                 { mut s, ev, _ => shell.on_key(mut s, ev) },
             )
         }
+        if state.pixel_enabled { holygit.pixel_integration.hide(mut state) }
         if status == 0 { 0 } else { 1 }
     }
 }

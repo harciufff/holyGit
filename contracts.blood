@@ -122,11 +122,12 @@ pub struct CliArgs {
     pub lanes_heavy: bool = false,
     pub glyph_mode: str = "unicode",
     pub probe_graphics: bool = false,
+    pub graph_mode: str = "auto",
 }
 
 /// Pure argv parser: flags may appear before or after the repo path.
 pub fn parse_cli(args: Vec<str>) -> CliArgs {
-    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone(), probe_graphics: false }
+    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone(), probe_graphics: false, graph_mode: "auto".clone() }
     let repo_set = false
     for a in args {
         if a == "--no-watch" {
@@ -141,6 +142,12 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs {
             out.glyph_mode = "unicode".clone()
         } else if a == "--probe-graphics" {
             out.probe_graphics = true
+        } else if a == "--graph=cells" {
+            out.graph_mode = "cells".clone()
+        } else if a == "--graph=pixels" {
+            out.graph_mode = "pixels".clone()
+        } else if a == "--graph=auto" {
+            out.graph_mode = "auto".clone()
         } else if a.len() > 0 && a.byte(0) == '-' {
             // Unknown flag: ignore.
         } else if !repo_set {
@@ -210,6 +217,10 @@ pub struct AppState {
     pub pixel_enabled: bool = false,
     pub pixel_cell_w: u64 = 0,
     pub pixel_cell_h: u64 = 0,
+    pub pixel_key: str = "",
+    pub pixel_shown: bool = false,
+    pub pixel_frames: u64 = 0,
+    pub pixel_last_ms: u64 = 0,
 }
 
 pub fn AppState.new(repo: str) -> AppState {

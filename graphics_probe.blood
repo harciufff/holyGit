@@ -248,6 +248,35 @@ priv fn transmit_place(w: u64, h: u64, cell_w: u64, cell_h: u64) needs { std.sys
     }
 }
 
+pub struct Detected {
+    pub cell_w: u64,
+    pub cell_h: u64,
+    pub supported: bool,
+}
+
+/// Silent startup detection (tty required); restores raw mode.
+pub fn detect() -> Detected needs { std.sys.Stdio, std.sys.Tty, std.sys.Clock, std.os.Libc } {
+    let none = Detected { cell_w: 0u64, cell_h: 0u64, supported: false }
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { return none }
+    let dup_raw = try { std.os.Libc.fcntl(0, 0i32, 0i32)? } catch { std.os.Errno { .. } => return none }
+    let fd_in = std.os.from_raw(dup_raw)
+    let saved = try { std.sys.Tty.raw_mode(fd_in)? } catch { std.sys.IoError { .. } => {
+        try { std.os.close(move fd_in)? } catch { std.os.Errno { .. } => {} }
+        return none
+    } }
+    write("\x1b[16t")
+    let r1 = drain(500i32, false)
+    let cell = parse_cell_pixels(r1)
+    write("\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[c")
+    let r2 = drain(500i32, true)
+    try { std.sys.Tty.restore(fd_in, saved)? } catch { std.sys.IoError { .. } => {} }
+    try { std.os.close(move fd_in)? } catch { std.os.Errno { .. } => {} }
+    match cell {
+        Option.Some(v) => Detected { cell_w: v.0, cell_h: v.1, supported: graphics_supported(r2) },
+        Option.None => Detected { cell_w: 0u64, cell_h: 0u64, supported: graphics_supported(r2) },
+    }
+}
+
 pub fn run() -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, std.sys.Clock, std.os.Libc } {
     let stdin_tty = std.sys.Stdio.is_tty(0)
     let stdout_tty = std.sys.Stdio.is_tty(1)
@@ -259,7 +288,11 @@ pub fn run() -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, std.sys.Cloc
         write("GRAPHICS NO reason=no-tty\r\n")
         return 3u8
     }
-    let fd_in = std.os.from_raw(0)
+    let dup_raw = try { std.os.Libc.fcntl(0, 0i32, 0i32)? } catch { std.os.Errno { .. } => {
+        write("GRAPHICS NO reason=dup-failed\r\n")
+        return 3u8
+    } }
+    let fd_in = std.os.from_raw(dup_raw)
     let saved = try { std.sys.Tty.raw_mode(fd_in)? } catch { std.sys.IoError { .. } => {
         try { std.os.close(move fd_in)? } catch { std.os.Errno { .. } => {} }
         write("GRAPHICS NO reason=raw-mode-failed\r\n")

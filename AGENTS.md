@@ -337,3 +337,17 @@ theme choice, Windows support, plugin system, telemetry, accounts.
   U+E0B6/U+E0B4, git-branch icon U+F418; dots stay ●/○), `--glyphs=ascii`.
 - Env auto-detect when flag absent: `HOLYGIT_GLYPHS=nf` or non-empty `NERD_FONT`.
 - Worktree marker stays ASCII `wt`. `--lanes=heavy` opts into heavy lane lines.
+
+
+## Pixel graph gutter
+
+- Default `--graph=auto`: at startup, query `CSI 16 t` and Kitty graphics; if
+  supported, the graph gutter is a Kitty graphics RGBA image (f=32, chunked,
+  synchronized output) backed by `pixel_raster.blood`, `pixel_protocol.blood`,
+  `pixel_integration.blood`. Unsupported/no tty: silent cell fallback.
+- `--graph=cells` forces the cell renderer (byte-identical); `--graph=pixels`
+  attempts pixels.
+- Geometry: lane N center `(2N+0.5)*cell_w`, row center `(row+0.5)*cell_h`,
+  filled dot radius `0.32*cell_h`, hollow merge ring, lines stop at dot edge,
+  cubic Bezier forks/merges, colors from branch slots. Image deleted on
+  cards/diff/search and on exit.

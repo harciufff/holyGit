@@ -322,15 +322,24 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                 if hidden.contains(r) || refs.contains(r) { continue }
                 refs.push(r.clone())
             }
-            let plan = holygit.graph_render.plan_for_rows(layouts.clone(), decorated_flags.clone(), i, lane_columns)
-            let lane_cells = holygit.graph_render.build_cells(row.clone(), lane_columns, glyphs.clone(), c.refs.len() > 0u64, plan)
-            let used = 0u64
-            let k = lane_cells.len()
-            while k > 0u64 {
-                if lane_cells[k - 1u64].glyph != " " { used = k; break }
-                k -= 1u64
+            let lane_cells = if s.pixel_enabled {
+                Vec.new()
+            } else {
+                let plan = holygit.graph_render.plan_for_rows(layouts.clone(), decorated_flags.clone(), i, lane_columns)
+                holygit.graph_render.build_cells(row.clone(), lane_columns, glyphs.clone(), c.refs.len() > 0u64, plan)
             }
-            let used_w = if used == 0u64 { 1u64 } else { used }
+            let used = 0u64
+            if !s.pixel_enabled {
+                let k0 = lane_cells.len()
+                let k = k0
+                while k > 0u64 {
+                    if lane_cells[k - 1u64].glyph != " " { used = k; break }
+                    k -= 1u64
+                }
+            }
+            let used_w = if s.pixel_enabled {
+                lane_columns * 2u64
+            } else if used == 0u64 { 1u64 } else { used }
             let gap = 2u64
             let left_total = if cols > used_w + gap + right_w + 2u64 { cols - used_w - gap - right_w } else { 4u64 }
             let pill_w = 0u64
@@ -339,16 +348,20 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
 
             v.row_keyed("graph-row-${i}", width: .Fill, height: .fixed(1), background: bg) { mut v =>
                 v.rich { mut v =>
-                    let ci = 0u64
-                    while ci < used_w {
-                        if ci < lane_cells.len() && lane_cells[ci].glyph != " " {
-                            let col = lane_cells[ci].color
-                            let color = if col < 0 { dim } else { holygit.graph_render.slot_color(col.to_u64()) }
-                            v.span(lane_cells[ci].glyph.clone(), tui.Style { foreground: color, bold: true })
-                        } else {
-                            v.span(" ", tui.Style {})
+                    if s.pixel_enabled {
+                        pad_spaces(mut v, used_w)
+                    } else {
+                        let ci = 0u64
+                        while ci < used_w {
+                            if ci < lane_cells.len() && lane_cells[ci].glyph != " " {
+                                let col = lane_cells[ci].color
+                                let color = if col < 0 { dim } else { holygit.graph_render.slot_color(col.to_u64()) }
+                                v.span(lane_cells[ci].glyph.clone(), tui.Style { foreground: color, bold: true })
+                            } else {
+                                v.span(" ", tui.Style {})
+                            }
+                            ci += 1u64
                         }
-                        ci += 1u64
                     }
                     pad_spaces(mut v, gap)
                     for r in refs {
