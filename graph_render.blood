@@ -51,6 +51,17 @@ pub fn GlyphSet.ascii_set() -> GlyphSet {
     }
 }
 
+pub fn GlyphSet.heavy() -> GlyphSet {
+    let g = GlyphSet.unicode()
+    GlyphSet {
+        node: g.node.clone(), merge_node: g.merge_node.clone(), line_node: "┣".clone(),
+        lines: " ┃┃┃━┛┓┫━┗┏┣━┻┳╋".clone(),
+        depart_right: g.depart_right.clone(), depart_left: g.depart_left.clone(),
+        ellipsis: g.ellipsis.clone(), current_branch: g.current_branch.clone(),
+        local_branch: g.local_branch.clone(), ascii: false,
+    }
+}
+
 pub fn GlyphSet.for_lane(g: GlyphSet, directions: u64) -> str {
     // lines is ASCII for byte indexing except the Unicode box glyphs are 3 bytes each;
     // decode by scalar index via char list.
@@ -125,7 +136,7 @@ pub fn junctions_of(row: holygit.graph_core.GraphRow, lane_columns: u64) -> Vec<
     out
 }
 
-fn has_room(rows: Vec<holygit.graph_core.GraphRow>, index: u64, lane: u64) -> bool {
+fn has_room(rows: Vec<holygit.graph_core.GraphRow>, decorated: Vec<bool>, index: u64, lane: u64) -> bool {
     if index >= rows.len() { return false }
     let row = rows[index]
     let has_lane = false
@@ -147,12 +158,13 @@ fn has_room(rows: Vec<holygit.graph_core.GraphRow>, index: u64, lane: u64) -> bo
         if e.kind == holygit.graph_core.EdgeKind.Incoming { ends_here += 1u64 }
         else if e.kind == holygit.graph_core.EdgeKind.Outgoing { starts_here += 1u64 }
     }
-    // decorations unknown here; node lane with one in/out can take a diagonal (view keeps dot for labelled rows via no-diagonal option if needed)
-    ends_here == 1u64 && starts_here == 1u64
+    // A decorated commit (branch/tag/HEAD) needs its dot; never replace it with a diagonal.
+    let dec = decorated.len() > index && decorated[index]
+    !dec && ends_here == 1u64 && starts_here == 1u64
 }
 
-fn departs(rows: Vec<holygit.graph_core.GraphRow>, index: u64, j: DiagonalJunction) -> bool {
-    index + 1u64 < rows.len() && has_room(rows, index + 1u64, j.other_lane)
+fn departs(rows: Vec<holygit.graph_core.GraphRow>, decorated: Vec<bool>, index: u64, j: DiagonalJunction) -> bool {
+    index + 1u64 < rows.len() && has_room(rows, decorated.clone(), index + 1u64, j.other_lane)
 }
 
 fn corner_crossed(row: holygit.graph_core.GraphRow, j: DiagonalJunction) -> bool {
@@ -165,41 +177,47 @@ fn corner_crossed(row: holygit.graph_core.GraphRow, j: DiagonalJunction) -> bool
     false
 }
 
-fn arrives(rows: Vec<holygit.graph_core.GraphRow>, index: u64, j: DiagonalJunction, lane_columns: u64) -> bool {
+fn arrives(rows: Vec<holygit.graph_core.GraphRow>, decorated: Vec<bool>, index: u64, j: DiagonalJunction, lane_columns: u64) -> bool {
     if index < 1u64 || index >= rows.len() - 1u64 { return false }
-    let dep = departs(rows.clone(), index, j)
-    if (dep && !corner_crossed(rows[index], j)) || !has_room(rows.clone(), index - 1u64, j.other_lane) { return false }
+    let dep = departs(rows.clone(), decorated.clone(), index, j)
+    if (dep && !corner_crossed(rows[index], j)) || !has_room(rows.clone(), decorated.clone(), index - 1u64, j.other_lane) { return false }
     if index >= 2u64 {
         for taken in junctions_of(rows[index - 2u64], lane_columns) {
-            if taken.other_lane == j.other_lane && departs(rows.clone(), index - 2u64, taken) { return false }
+            if taken.other_lane == j.other_lane && departs(rows.clone(), decorated.clone(), index - 2u64, taken) { return false }
         }
     }
     true
 }
 
-pub fn plan_for(rows: Vec<holygit.graph_core.GraphRow>, index: u64, lane_columns: u64) -> RowDiagonals {
+pub fn plan_for_rows(rows: Vec<holygit.graph_core.GraphRow>, decorated: Vec<bool>, index: u64, lane_columns: u64) -> RowDiagonals {
     let plan = RowDiagonals.none()
     if index < rows.len() {
         for j in junctions_of(rows[index], lane_columns) {
-            if departs(rows.clone(), index, j) { plan.skip_lanes.push(j.other_lane) }
-            if arrives(rows.clone(), index, j, lane_columns) { plan.skip_arriving.push(j.other_lane) }
+            if departs(rows.clone(), decorated.clone(), index, j) { plan.skip_lanes.push(j.other_lane) }
+            if arrives(rows.clone(), decorated.clone(), index, j, lane_columns) { plan.skip_arriving.push(j.other_lane) }
         }
     }
     if index > 0u64 {
         for j in junctions_of(rows[index - 1u64], lane_columns) {
-            if departs(rows.clone(), index - 1u64, j) {
+            if departs(rows.clone(), decorated.clone(), index - 1u64, j) {
                 plan.marks.push(DiagonalMark { lane: j.other_lane, to_right: j.other_lane > j.node_lane, color: j.outgoing_color })
             }
         }
     }
     if index + 1u64 < rows.len() {
         for j in junctions_of(rows[index + 1u64], lane_columns) {
-            if arrives(rows.clone(), index + 1u64, j, lane_columns) {
+            if arrives(rows.clone(), decorated.clone(), index + 1u64, j, lane_columns) {
                 plan.marks.push(DiagonalMark { lane: j.other_lane, to_right: j.other_lane < j.node_lane, color: j.incoming_color })
             }
         }
     }
     plan
+}
+
+pub fn plan_for(rows: Vec<holygit.graph_core.GraphRow>, index: u64, lane_columns: u64) -> RowDiagonals {
+    let flags: Vec<bool> = Vec.new()
+    for _ in 0..rows.len() { flags.push(false) }
+    plan_for_rows(rows, flags, index, lane_columns)
 }
 
 fn contains_u64(v: Vec<u64>, x: u64) -> bool {

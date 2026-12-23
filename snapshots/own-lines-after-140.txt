@@ -1,0 +1,50 @@
+●  freepi checkpoint #6                                                                                                 Freepi  now  7ce74b1
+●   ◉ main chore: rebuild holy after graph cell invariant fix                                                 Bloodline Agents   3m  cbe5be8
+├  docs(graph): commit own-history 140-col before/after snapshots                                             Bloodline Agents   3m  7940049
+├  fix(graph): match Gitunia LaneCellBuilder invariants (node column, diagonal, line node)                    Bloodline Agents   3m  ce470ba
+│ ●  freepi checkpoint #5                                                                                               Freepi   4m  6764a73
+●─╯  chore: rebuild holy with ported Gitunia graph engine                                                     Bloodline Agents   9m  996b4fb
+├  test(graph-tests): ported golden frames, snapshots, NOTICE and AGENTS update                               Bloodline Agents   9m  992bb22
+├  feat(graph-wire): wire ported Gitunia engine into graph view, delete old renderer use                      Bloodline Agents   9m  1a24d2d
+├  feat(graph-render): port Gitunia glyphs, diagonals, lane cell builder                                      Bloodline Agents  10m  4391518
+├  feat(graph-core): port Gitunia layout builder, branch colors, edges, splicer                               Bloodline Agents  10m  721a942
+│ ●  freepi checkpoint #4                                                                                               Freepi  11m  815e509
+●─╯  chore: rebuild holy binary for tournament winner                                                         Bloodline Agents  15m  8f4fbcd
+├  chore(tournament): merge winning renderer A, commit snapshots and score sheet                              Bloodline Agents  15m  e391e95
+├  feat(graph): tournament renderer A - 2-col orthogonal Gitunia clone                                        Bloodline Agents  16m  8aa79bd
+├  chore: freeze graph renderer tournament contract and fixtures                                              Bloodline Agents  17m  49dba45
+│ ●  freepi checkpoint #3                                                                                               Freepi  17m  1d90e7d
+●─╯  feat(graph): orthogonal DAG routing, inline pills, paged scrolling, author/date/hash columns             Bloodline Agents  22m  94d6d31
+│ ●  freepi checkpoint #2                                                                                               Freepi  25m  3b78a79
+●─╯  fix: design pass - safe glyphs, status bar, graph columns, merged labels, worktree cards                 Bloodline Agents  32m  4852057
+│ ●  freepi checkpoint #1                                                                                               Freepi  41m  9e244b9
+│ │ ●  freepi checkpoint #1                                                                                             Freepi  44m  cca50e8
+●─┴─╯  feat: wire fuzzy search, gitunia-grade worktree cards, conflict warnings, graph worktree markers, di…  Bloodline Agents  52m  827d368
+○─╮  Merge branch 'v2/cards'                                                                                  Bloodline Agents  54m  219ed0f
+│ ●  feat(worktrees): adaptive card grid, actions, safety confirmations, status title                         Bloodline Agents  54m  533ff21
+○───╮  Merge branch 'v2/search'                                                                               Bloodline Agents  54m  cac6d9c
+│ │ ●  feat: pure fuzzy search scorer and diff syntax highlighting                                            Bloodline Agents  56m  74ba603
+○─────╮  Merge branch 'v2/conflicts'                                                                          Bloodline Agents  54m  a809713
+│ │ │ ●  feat: same-file conflict warning between worktrees                                                   Bloodline Agents  57m  6b883dd
+○───────╮  Merge branch 'v2/graph'                                                                            Bloodline Agents  54m  4b340aa
+│ │ │ │ ●  feat: graph worktree markers, dirty pseudo-row and dirty-files view                                Bloodline Agents  56m  f0cdc2c
+○─────────╮  Merge branch 'v2/git'                                                                            Bloodline Agents  54m  4fcea1b
+│ │ │ │ │ ●  feat(git): full worktree porcelain, upstream/status enrichment, and worktree actions             Bloodline Agents  56m  eee2985
+├ │ │ │ │ │  fix: add AppState grid/action/cd fields to frozen contracts                                      Bloodline Agents  54m  00ac053
+●─┴─┴─┴─┴─╯  chore: extend contracts for Gitunia-grade worktrees, dirty files, overlays and lane stubs        Bloodline Agents  58m  3a3659b
+│ ●  freepi checkpoint #2                                                                                               Freepi   1h  eef32fa
+●─╯  test: build old name at runtime so the tree has zero occurrences                                         Bloodline Agents   1h  4d99e43
+├  test: merge watch and verify lanes; live refresh verified in pty                                           Bloodline Agents   1h  0181968
+○─╮  Merge branch 'lane/verify'                                                                               Bloodline Agents   1h  e176815
+│ ●  test: add pty smoke script and rename/package verification tests                                         Bloodline Agents   1h  54a7f84
+● │  feat: live refresh polling watcher with debounce and selection-preserving reload                         Bloodline Agents   1h  782dd94
+●─╯  feat: rename Bloodline to holyGit, binary holy                                                           Bloodline Agents   1h  4d37ce9
+│ ●  freepi checkpoint #1                                                                                               Freepi   1h  14b88ef
+●─╯  feat: integrate lanes, refresh on startup, fixture script, integration tests, README                     Bloodline Agents   1h  b894b55
+○─╮  Merge branch 'lane/diff'                                                                                 Bloodline Agents   1h  907e475
+│ ●  feat: implement diff view and revert/undo safety                                                         Bloodline Agents   1h  3fd4326
+○───╮  Merge branch 'lane/worktrees'                                                                          Bloodline Agents   1h  8fd8c2e
+│ │ ●  feat: worktree cards view with tests                                                                   Bloodline Agents   1h  e6a019a
+○─────╮  Merge branch 'lane/shell'                                                                            Bloodline Agents   1h  de80a7c
+│ │ │ ●  feat: implement shell runtime, keys, overlays, and status bar                                        Bloodline Agents   1h  39788f9
+ holygit main ↑0 ↓0 1/56                                                                                ? help  Tab views  b labels  q quit

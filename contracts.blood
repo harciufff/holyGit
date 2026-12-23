@@ -119,15 +119,18 @@ pub fn lane_color(i: u64) -> tui.Color {
 pub struct CliArgs {
     pub repo: str = ".",
     pub watch: bool = true,
+    pub lanes_heavy: bool = false,
 }
 
 /// Pure argv parser: flags may appear before or after the repo path.
 pub fn parse_cli(args: Vec<str>) -> CliArgs {
-    let out = CliArgs { repo: ".", watch: true }
+    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false }
     let repo_set = false
     for a in args {
         if a == "--no-watch" {
             out.watch = false
+        } else if a == "--lanes=heavy" {
+            out.lanes_heavy = true
         } else if a.len() > 0 && a.byte(0) == '-' {
             // Unknown flag: ignore.
         } else if !repo_set {
@@ -189,6 +192,8 @@ pub struct AppState {
     pub show_merged_labels: bool = false,
     /// Total commits in the repo (for paging and the position indicator).
     pub commit_total: u64 = 0,
+    /// Use Gitunia heavy lane lines (`--lanes=heavy`).
+    pub lanes_heavy: bool = false,
 }
 
 pub fn AppState.new(repo: str) -> AppState {

@@ -91,3 +91,17 @@ test "cell invariants: line commit uses line node, decorated keeps dot" {
     let dec = holygit.graph_render.build_cells(mid, 1u64, holygit.graph_render.GlyphSet.unicode(), true, holygit.graph_render.RowDiagonals.none())
     assert dec[0].glyph == "●"
 }
+
+test "diagonal plan never replaces a decorated node cell" {
+    // Two rows: a plain commit b (1 in/1 out) between decorated tips, and same where b carries a ref.
+    let cs: Vec<holygit.Commit> = Vec.new()
+    cs.push(holygit.Commit { hash: "c".clone(), short: "c".clone(), parents: ["b".clone()].clone(), refs: ["main".clone()].clone(), author: "a".clone(), time: 0i64, subject: "c".clone() })
+    cs.push(holygit.Commit { hash: "b".clone(), short: "b".clone(), parents: ["a".clone()].clone(), refs: ["feature/x".clone()].clone(), author: "a".clone(), time: 0i64, subject: "b".clone() })
+    cs.push(holygit.Commit { hash: "a".clone(), short: "a".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "a".clone() })
+    let rows = holygit.graph_core.layout(cs, "main")
+    let decorated: Vec<bool> = [true, true, false].clone()
+    let plan = holygit.graph_render.plan_for_rows(rows.clone(), decorated, 1u64, 1u64)
+    for m in plan.marks { assert m.lane != rows[1].lane }
+    assert holygit.graph_render.GlyphSet.heavy().for_lane(3u64) == "┃"
+    assert holygit.graph_render.GlyphSet.heavy().for_lane(12u64) == "━"
+}
