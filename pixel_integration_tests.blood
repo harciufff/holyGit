@@ -12,11 +12,20 @@ priv fn fixture_state() -> holygit.AppState {
     s
 }
 
-test "graph flags parse auto pixels cells" {
+test "graph flags parse auto pixels cells and spacing tunables" {
     assert holygit.parse_cli(["--graph=auto"]).graph_mode == "auto"
     assert holygit.parse_cli(["--graph=pixels"]).graph_mode == "pixels"
     assert holygit.parse_cli(["--graph=cells"]).graph_mode == "cells"
     assert holygit.parse_cli([]).graph_mode == "auto"
+    let c = holygit.parse_cli(["--dot-scale=1.2", "--lane-pitch=2.4", "--line-scale=1.1"])
+    assert (c.dot_scale - 1.2).abs() < 0.001
+    assert (c.lane_pitch - 2.4).abs() < 0.001
+    assert (c.line_scale - 1.1).abs() < 0.001
+    // Garbage / out-of-range ignored, defaults kept.
+    let g = holygit.parse_cli(["--dot-scale=9", "--lane-pitch=abc", "--line-scale="])
+    assert (g.dot_scale - 1.0).abs() < 0.001
+    assert (g.lane_pitch - 2.0).abs() < 0.001
+    assert (g.line_scale - 1.0).abs() < 0.001
 }
 
 test "graph cells mode byte identical to committed unicode snapshot" {

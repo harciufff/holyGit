@@ -158,8 +158,18 @@ pub fn downsample(ss: Vec<u8>, sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
     out
 }
 
-priv fn lane_center(lane: u64, cell_w: u64) -> f64 {
-    (2u64 * lane + 1u64).to_f64() * 0.5 * cell_w.to_f64() * 2.0
+/// Lane center x in final pixels: left_pad + lane * pitch.
+pub fn lane_center_px(lane: u64, cell_w: u64, lane_pitch: f64) -> f64 {
+    0.9f64 * cell_w.to_f64() + lane.to_f64() * lane_pitch * cell_w.to_f64()
+}
+
+/// Gutter columns for `lanes`, capped at 18 (formula from spacing spec).
+pub fn gutter_cols(lanes: u64, cell_w: u64, lane_pitch: f64) -> u64 {
+    let n = if lanes < 1u64 { 1u64 } else { lanes }
+    let cw = if cell_w > 0u64 { cell_w.to_f64() } else { 10.0 }
+    let total = 0.9 * cw + (n - 1u64).to_f64() * lane_pitch * cw + 0.9 * cw
+    let cols = (total / cw).ceil().to_u64()
+    if cols < 1u64 { 1u64 } else if cols > 18u64 { 18u64 } else { cols }
 }
 
 /// Render the visible graph gutter as a straight-alpha RGBA image.
@@ -169,18 +179,24 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
     let layouts = holygit.graph_core.layout(rows_all.clone(), s.branch.clone())
     let mut_lane_cols = 1u64
     for r in layouts { if r.lane_count > mut_lane_cols { mut_lane_cols = r.lane_count } }
-    let gutter_cols = mut_lane_cols * 2u64
     let cell_w = if s.pixel_cell_w > 0u64 { s.pixel_cell_w } else { 10u64 }
     let cell_h = if s.pixel_cell_h > 0u64 { s.pixel_cell_h } else { 20u64 }
+    let pitch_scale = if s.pixel_lane_pitch >= 1.5 && s.pixel_lane_pitch <= 4.0 { s.pixel_lane_pitch } else { 2.0 }
+    let dot_scale = if s.pixel_dot_scale >= 0.5 && s.pixel_dot_scale <= 2.0 { s.pixel_dot_scale } else { 1.0 }
+    let line_scale = if s.pixel_line_scale >= 0.5 && s.pixel_line_scale <= 2.5 { s.pixel_line_scale } else { 1.0 }
+    let gutter_cols = gutter_cols(mut_lane_cols, cell_w, pitch_scale)
     let w = gutter_cols * cell_w
     let h = body_rows * cell_h
     let sw = w * 2u64
     let sh = h * 2u64
     let ss: Vec<u8> = Vec.with_capacity(sw * sh * 4u64)
     for _ in 0..sw * sh * 4u64 { ss.push(0u8) }
-    let thick = 4.0f64 // 2 final px at 2x
-    let dot_r = 0.32f64 * cell_h.to_f64() * 2.0
-    let stroke = 4.0f64
+    let line_final = if 0.10f64 * cell_h.to_f64() > 2.0f64 { 0.10f64 * cell_h.to_f64() } else { 2.0f64 }
+    let thick = line_final * line_scale * 2.0
+    let dot_r = 0.26f64 * cell_h.to_f64() * dot_scale * 2.0
+    let ring_stroke_final = if 0.09f64 * cell_h.to_f64() > 2.0f64 { 0.09f64 * cell_h.to_f64() } else { 2.0f64 }
+    let stroke = ring_stroke_final * 2.0
+    let curve_off = 0.55f64 * cell_h.to_f64() * 2.0
     let commit_avail = if body_rows > dirty_offset { body_rows - dirty_offset } else { 0u64 }
     let end = if top + commit_avail < rows_all.len() { top + commit_avail } else { rows_all.len() }
     let i = top
@@ -190,32 +206,32 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let y_top = (display_row * cell_h).to_f64() * 2.0
         let y_bot = ((display_row + 1u64) * cell_h).to_f64() * 2.0
         let y_c = ((display_row * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0
-        let node_x = lane_center(row.lane, cell_w)
+        let node_x = lane_center_px(row.lane, cell_w, pitch_scale) * 2.0
         for e in row.edges {
             let c = slot_rgb(e.color)
             if e.kind == holygit.graph_core.EdgeKind.Through {
-                let x = lane_center(e.from_lane, cell_w)
+                let x = lane_center_px(e.from_lane, cell_w, pitch_scale) * 2.0
                 line(mut ss, sw, sh, x, y_top, x, y_bot, thick, c)
             } else if e.kind == holygit.graph_core.EdgeKind.Incoming {
-                let fx = lane_center(e.from_lane, cell_w)
+                let fx = lane_center_px(e.from_lane, cell_w, pitch_scale) * 2.0
                 if e.from_lane == row.lane {
                     line(mut ss, sw, sh, node_x, y_top, node_x, y_c - dot_r, thick, c)
                 } else {
                     let y0 = y_top
                     let y3 = y_c - dot_r
-                    let cy1 = y0 + (y3 - y0) * 0.55f64
-                    let cy2 = y3 - (y3 - y0) * 0.55f64
+                    let cy1 = y0 + curve_off
+                    let cy2 = y3 - curve_off
                     bezier(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c)
                 }
             } else {
-                let tx = lane_center(e.to_lane, cell_w)
+                let tx = lane_center_px(e.to_lane, cell_w, pitch_scale) * 2.0
                 if e.to_lane == row.lane {
                     line(mut ss, sw, sh, node_x, y_c + dot_r, node_x, y_bot, thick, c)
                 } else {
                     let y0 = y_c + dot_r
                     let y3 = y_bot
-                    let cy1 = y0 + (y3 - y0) * 0.55f64
-                    let cy2 = y3 - (y3 - y0) * 0.55f64
+                    let cy1 = y0 + curve_off
+                    let cy2 = y3 - curve_off
                     bezier(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c)
                 }
             }
@@ -229,7 +245,7 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
             circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
         }
         if i == s.selected {
-            ring(mut ss, sw, sh, node_x, y_c, dot_r + 6.0, stroke, (240u8, 240u8, 250u8))
+            ring(mut ss, sw, sh, node_x, y_c, dot_r + 8.0, thick, (240u8, 240u8, 250u8))
         }
         i += 1u64
     }

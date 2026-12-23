@@ -24,3 +24,36 @@ test "raster ring and line geometry" {
     assert ss[band + 3u64] == 255u8
     assert holygit.pixel_raster.slot_rgb(0u64) == (122u8, 162u8, 247u8)
 }
+
+test "spacing geometry: pitch, dot diameter and gutter formula" {
+    let c0 = holygit.pixel_raster.lane_center_px(0u64, 10u64, 2.0)
+    let c1 = holygit.pixel_raster.lane_center_px(1u64, 10u64, 2.0)
+    assert (c1 - c0 - 20.0).abs() < 0.001
+    assert (c0 - 9.0).abs() < 0.001
+    assert holygit.pixel_raster.gutter_cols(1u64, 10u64, 2.0) == 2u64
+    assert holygit.pixel_raster.gutter_cols(3u64, 10u64, 2.0) == 6u64
+    assert holygit.pixel_raster.gutter_cols(6u64, 10u64, 2.0) == 12u64
+    assert holygit.pixel_raster.gutter_cols(20u64, 10u64, 2.0) == 18u64
+
+    // Filled dot at default 0.26*cell_h scale: diameter 0.52*cell_h +-1px.
+    let ss: Vec<u8> = Vec.with_capacity(80u64 * 80u64 * 4u64)
+    for _ in 0..80u64 * 80u64 * 4u64 { ss.push(0u8) }
+    let r = 0.26 * 20.0 * 2.0
+    holygit.pixel_raster.circle_filled(mut ss, 80u64, 80u64, 40.0, 40.0, r, (122u8, 162u8, 247u8))
+    let data = holygit.pixel_raster.downsample(ss, 80u64, 80u64, 40u64, 40u64)
+    let minx = 99u64
+    let maxx = 0u64
+    for y in 0..40u64 {
+        for x in 0..40u64 {
+            let a = data[(y * 40u64 + x) * 4u64 + 3u64]
+            if a > 32u8 {
+                if x < minx { minx = x }
+                if x > maxx { maxx = x }
+            }
+        }
+    }
+    let diameter = (maxx - minx + 1u64).to_i64()
+    let target = (0.52f64 * 20.0f64).to_i64()
+    let diff = if diameter > target { diameter - target } else { target - diameter }
+    assert diff <= 1i64
+}

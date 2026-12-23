@@ -338,9 +338,11 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                 }
             }
             let used_w = if s.pixel_enabled {
-                lane_columns * 2u64
+                let cw = if s.pixel_cell_w > 0u64 { s.pixel_cell_w } else { 10u64 }
+                let lp = if s.pixel_lane_pitch >= 1.5 && s.pixel_lane_pitch <= 4.0 { s.pixel_lane_pitch } else { 2.0 }
+                holygit.pixel_raster.gutter_cols(lane_columns, cw, lp)
             } else if used == 0u64 { 1u64 } else { used }
-            let gap = 2u64
+            let gap = if s.pixel_enabled { 1u64 } else { 2u64 }
             let left_total = if cols > used_w + gap + right_w + 2u64 { cols - used_w - gap - right_w } else { 4u64 }
             let pill_w = 0u64
             for r in refs { pill_w += cells(pill_text(s, r, glyphs.clone())) + (if glyphs.has_caps { 2u64 } else { 0u64 }) }

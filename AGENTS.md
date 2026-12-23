@@ -351,3 +351,10 @@ theme choice, Windows support, plugin system, telemetry, accounts.
   filled dot radius `0.32*cell_h`, hollow merge ring, lines stop at dot edge,
   cubic Bezier forks/merges, colors from branch slots. Image deleted on
   cards/diff/search and on exit.
+
+### Pixel spacing tunables
+
+`--lane-pitch=2.0` (lane pitch = value * cell_w), `--dot-scale=1.0`
+(dot radius 0.26*cell_h * scale), `--line-scale=1.0` (line stroke
+max(2px, 0.10*cell_h) * scale). Ranges: dot 0.5-2.0, pitch 1.5-4.0,
+line 0.5-2.5; invalid values are ignored.

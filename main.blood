@@ -25,6 +25,9 @@ pub fn main() -> u8 {
         let state = AppState.new(cli.repo.clone())
         state.lanes_heavy = cli.lanes_heavy
         state.glyph_mode = cli.glyph_mode.clone()
+        state.pixel_dot_scale = cli.dot_scale
+        state.pixel_lane_pitch = cli.lane_pitch
+        state.pixel_line_scale = cli.line_scale
         if cli.graph_mode != "cells" {
             let det = holygit.graphics_probe.detect()
             if det.supported && det.cell_w > 0u64 && det.cell_h > 0u64 {
