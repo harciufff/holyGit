@@ -301,7 +301,7 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                 refs.push(r.clone())
             }
             let plan = holygit.graph_render.plan_for(layouts.clone(), i, lane_columns)
-            let lane_cells = holygit.graph_render.build_cells(row.clone(), lane_columns, glyphs.clone(), refs.len() > 0u64, plan)
+            let lane_cells = holygit.graph_render.build_cells(row.clone(), lane_columns, glyphs.clone(), c.refs.len() > 0u64, plan)
             let used = 0u64
             let k = lane_cells.len()
             while k > 0u64 {
