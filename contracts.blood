@@ -124,13 +124,13 @@ pub struct CliArgs {
     pub probe_graphics: bool = false,
     pub graph_mode: str = "auto",
     pub dot_scale: f64 = 1.0,
-    pub lane_pitch: f64 = 2.0,
+    pub lane_pitch: f64 = 2.35,
     pub line_scale: f64 = 1.0,
 }
 
 /// Pure argv parser: flags may appear before or after the repo path.
 pub fn parse_cli(args: Vec<str>) -> CliArgs {
-    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone(), probe_graphics: false, graph_mode: "auto".clone(), dot_scale: 1.0, lane_pitch: 2.0, line_scale: 1.0 }
+    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone(), probe_graphics: false, graph_mode: "auto".clone(), dot_scale: 1.0, lane_pitch: 2.35, line_scale: 1.0 }
     let repo_set = false
     for a in args {
         if a == "--no-watch" {
@@ -155,7 +155,7 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs {
             let v = std.num.parse_f64(a[12u64..a.len()].clone()) ?? 1.0
             if v >= 0.5 && v <= 2.0 { out.dot_scale = v }
         } else if a.starts_with("--lane-pitch=") {
-            let v = std.num.parse_f64(a[13u64..a.len()].clone()) ?? 2.0
+            let v = std.num.parse_f64(a[13u64..a.len()].clone()) ?? 2.35
             if v >= 1.5 && v <= 4.0 { out.lane_pitch = v }
         } else if a.starts_with("--line-scale=") {
             let v = std.num.parse_f64(a[13u64..a.len()].clone()) ?? 1.0
@@ -234,7 +234,7 @@ pub struct AppState {
     pub pixel_frames: u64 = 0,
     pub pixel_last_ms: u64 = 0,
     pub pixel_dot_scale: f64 = 1.0,
-    pub pixel_lane_pitch: f64 = 2.0,
+    pub pixel_lane_pitch: f64 = 2.35,
     pub pixel_line_scale: f64 = 1.0,
 }
 

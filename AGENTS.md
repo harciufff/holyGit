@@ -354,7 +354,11 @@ theme choice, Windows support, plugin system, telemetry, accounts.
 
 ### Pixel spacing tunables
 
-`--lane-pitch=2.0` (lane pitch = value * cell_w), `--dot-scale=1.0`
+`--lane-pitch=2.35` (lane pitch = value * cell_w), `--dot-scale=1.0`
 (dot radius 0.26*cell_h * scale), `--line-scale=1.0` (line stroke
 max(2px, 0.10*cell_h) * scale). Ranges: dot 0.5-2.0, pitch 1.5-4.0,
 line 0.5-2.5; invalid values are ignored.
+
+Crossing halo: through lanes are drawn first; connectors are stroked with an
+opaque dark halo (stroke+3px) before their slot color; dots get a +2px halo;
+selection ring is drawn last. Default lane pitch 2.35*cell_w, cap 20 cols.

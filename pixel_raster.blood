@@ -116,6 +116,17 @@ pub fn bezier(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f
     }
 }
 
+/// Stroke with background halo (stroke + 3 final px) then branch color.
+pub fn line_halo(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, thick: f64, c: (u8, u8, u8)) {
+    line(mut buf, w, h, x0, y0, x1, y1, thick + 6.0, halo_bg())
+    line(mut buf, w, h, x0, y0, x1, y1, thick, c)
+}
+
+pub fn bezier_halo(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, thick: f64, c: (u8, u8, u8)) {
+    bezier(mut buf, w, h, x0, y0, x1, y1, x2, y2, x3, y3, thick + 6.0, halo_bg())
+    bezier(mut buf, w, h, x0, y0, x1, y1, x2, y2, x3, y3, thick, c)
+}
+
 /// Downsample a 2x supersampled RGBA buffer to final size with straight-alpha averaging.
 pub fn downsample(ss: Vec<u8>, sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
@@ -169,8 +180,16 @@ pub fn gutter_cols(lanes: u64, cell_w: u64, lane_pitch: f64) -> u64 {
     let cw = if cell_w > 0u64 { cell_w.to_f64() } else { 10.0 }
     let total = 0.9 * cw + (n - 1u64).to_f64() * lane_pitch * cw + 0.9 * cw
     let cols = (total / cw).ceil().to_u64()
-    if cols < 1u64 { 1u64 } else if cols > 18u64 { 18u64 } else { cols }
+    if cols < 1u64 { 1u64 } else if cols > 20u64 { 20u64 } else { cols }
 }
+
+pub fn connector_offset_px(lane: u64, node_lane: u64, cell_h: u64) -> f64 {
+    let diff = lane.to_i64() - node_lane.to_i64()
+    let clamped = if diff > 2i64 { 2i64 } else if diff < -2i64 { -2i64 } else { diff }
+    clamped.to_f64() * 0.12 * cell_h.to_f64()
+}
+
+pub fn halo_bg() -> (u8, u8, u8) { (21u8, 25u8, 30u8) }
 
 /// Render the visible graph gutter as a straight-alpha RGBA image.
 pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, dirty_offset: u64) -> PixelImage {
@@ -181,7 +200,7 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
     for r in layouts { if r.lane_count > mut_lane_cols { mut_lane_cols = r.lane_count } }
     let cell_w = if s.pixel_cell_w > 0u64 { s.pixel_cell_w } else { 10u64 }
     let cell_h = if s.pixel_cell_h > 0u64 { s.pixel_cell_h } else { 20u64 }
-    let pitch_scale = if s.pixel_lane_pitch >= 1.5 && s.pixel_lane_pitch <= 4.0 { s.pixel_lane_pitch } else { 2.0 }
+    let pitch_scale = if s.pixel_lane_pitch >= 1.5 && s.pixel_lane_pitch <= 4.0 { s.pixel_lane_pitch } else { 2.35 }
     let dot_scale = if s.pixel_dot_scale >= 0.5 && s.pixel_dot_scale <= 2.0 { s.pixel_dot_scale } else { 1.0 }
     let line_scale = if s.pixel_line_scale >= 0.5 && s.pixel_line_scale <= 2.5 { s.pixel_line_scale } else { 1.0 }
     let gutter_cols = gutter_cols(mut_lane_cols, cell_w, pitch_scale)
@@ -196,9 +215,13 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
     let dot_r = 0.26f64 * cell_h.to_f64() * dot_scale * 2.0
     let ring_stroke_final = if 0.09f64 * cell_h.to_f64() > 2.0f64 { 0.09f64 * cell_h.to_f64() } else { 2.0f64 }
     let stroke = ring_stroke_final * 2.0
-    let curve_off = 0.55f64 * cell_h.to_f64() * 2.0
+    let curve_off = 0.65f64 * cell_h.to_f64() * 2.0
     let commit_avail = if body_rows > dirty_offset { body_rows - dirty_offset } else { 0u64 }
     let end = if top + commit_avail < rows_all.len() { top + commit_avail } else { rows_all.len() }
+    let sel_x = 0.0f64
+    let sel_y = 0.0f64
+    let sel_r = 0.0f64
+    let sel_active = false
     let i = top
     while i < end {
         let row = layouts[i].clone()
@@ -207,47 +230,69 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let y_bot = ((display_row + 1u64) * cell_h).to_f64() * 2.0
         let y_c = ((display_row * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0
         let node_x = lane_center_px(row.lane, cell_w, pitch_scale) * 2.0
+        // 1) Through lanes first (vertical continuity).
         for e in row.edges {
-            let c = slot_rgb(e.color)
             if e.kind == holygit.graph_core.EdgeKind.Through {
                 let x = lane_center_px(e.from_lane, cell_w, pitch_scale) * 2.0
-                line(mut ss, sw, sh, x, y_top, x, y_bot, thick, c)
-            } else if e.kind == holygit.graph_core.EdgeKind.Incoming {
+                line(mut ss, sw, sh, x, y_top, x, y_bot, thick, slot_rgb(e.color))
+            }
+        }
+        // Count non-through connectors for parallel offset.
+        let conn_count = 0u64
+        for e in row.edges {
+            if e.kind != holygit.graph_core.EdgeKind.Through { conn_count += 1u64 }
+        }
+        // 2) Connectors/curves with opaque background halo.
+        for e in row.edges {
+            if e.kind == holygit.graph_core.EdgeKind.Through { continue }
+            let c = slot_rgb(e.color)
+            if e.kind == holygit.graph_core.EdgeKind.Incoming {
                 let fx = lane_center_px(e.from_lane, cell_w, pitch_scale) * 2.0
                 if e.from_lane == row.lane {
-                    line(mut ss, sw, sh, node_x, y_top, node_x, y_c - dot_r, thick, c)
+                    line_halo(mut ss, sw, sh, node_x, y_top, node_x, y_c - dot_r, thick, c)
                 } else {
+                    let off = if conn_count >= 2u64 { connector_offset_px(e.from_lane, row.lane, cell_h) * 2.0 } else { 0.0 }
                     let y0 = y_top
-                    let y3 = y_c - dot_r
+                    let y3 = y_c - dot_r + off
                     let cy1 = y0 + curve_off
                     let cy2 = y3 - curve_off
-                    bezier(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c)
+                    bezier_halo(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c)
                 }
             } else {
                 let tx = lane_center_px(e.to_lane, cell_w, pitch_scale) * 2.0
                 if e.to_lane == row.lane {
-                    line(mut ss, sw, sh, node_x, y_c + dot_r, node_x, y_bot, thick, c)
+                    line_halo(mut ss, sw, sh, node_x, y_c + dot_r, node_x, y_bot, thick, c)
                 } else {
-                    let y0 = y_c + dot_r
+                    let off = if conn_count >= 2u64 { connector_offset_px(e.to_lane, row.lane, cell_h) * 2.0 } else { 0.0 }
+                    let y0 = y_c + dot_r + off
                     let y3 = y_bot
                     let cy1 = y0 + curve_off
                     let cy2 = y3 - curve_off
-                    bezier(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c)
+                    bezier_halo(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c)
                 }
             }
         }
+        // 3) Dots with opaque halo ring +2px.
         let nc = slot_rgb(row.node_color)
         let mut_out = 0u64
         for e in row.edges { if e.kind == holygit.graph_core.EdgeKind.Outgoing { mut_out += 1u64 } }
+        circle_filled(mut ss, sw, sh, node_x, y_c, dot_r + 4.0, halo_bg())
         if mut_out > 1u64 {
             ring(mut ss, sw, sh, node_x, y_c, dot_r, stroke, nc)
         } else {
             circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
         }
         if i == s.selected {
-            ring(mut ss, sw, sh, node_x, y_c, dot_r + 8.0, thick, (240u8, 240u8, 250u8))
+            sel_x = node_x
+            sel_y = y_c
+            sel_r = dot_r + 8.0
+            sel_active = true
         }
         i += 1u64
+    }
+    // Selection ring last, no halo cut through it.
+    if sel_active {
+        ring(mut ss, sw, sh, sel_x, sel_y, sel_r, thick, (240u8, 240u8, 250u8))
     }
     PixelImage { w: w, h: h, data: downsample(ss, sw, sh, w, h) }
 }
