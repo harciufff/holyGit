@@ -245,7 +245,12 @@ pub fn gutter_cols(lanes: u64, cell_w: u64, lane_pitch: f64) -> u64 {
     let cw = if cell_w > 0u64 { cell_w.to_f64() } else { 10.0 }
     let total = 0.9 * cw + (n - 1u64).to_f64() * lane_pitch * cw + 0.9 * cw
     let cols = (total / cw).ceil().to_u64()
-    if cols < 1u64 { 1u64 } else if cols > 20u64 { 20u64 } else { cols }
+    if cols < 1u64 { 1u64 } else if cols > 24u64 { 24u64 } else { cols }
+}
+
+pub fn effective_lane_pitch(base: f64, width_cols: u64) -> f64 {
+    let b = if base >= 1.5 && base <= 4.5 { base } else { 3.0 }
+    if width_cols < 110u64 { 2.35 } else { b }
 }
 
 pub fn connector_offset_px(lane: u64, node_lane: u64, cell_h: u64) -> f64 {
@@ -319,7 +324,7 @@ pub fn bezier_halo_rails(mut buf: Vec<u8>, w: u64, h: u64,
         pts.push(Pt { x: x, y: y })
         i += 1u64
     }
-    let halo_r = (thick + 8.0) * 0.5
+    let halo_r = (thick + 8.0) * 0.5 + 2.0
     for pt in pts.clone() {
         circle_erase_excl(mut buf, w, h, pt.x, pt.y, halo_r, rails.clone(), rail_excl, dots.clone(), dot_excl)
     }
@@ -350,14 +355,13 @@ pub fn bezier_halo_rails(mut buf: Vec<u8>, w: u64, h: u64,
 
 /// Render the visible graph gutter as a straight-alpha RGBA image.
 pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, dirty_offset: u64) -> PixelImage {
-    let _ = width_cells
-    let rows_all = holygit.view_graph.filtered_rows(s)
+        let rows_all = holygit.view_graph.filtered_rows(s)
     let layouts = holygit.graph_core.layout(rows_all.clone(), s.branch.clone())
     let mut_lane_cols = 1u64
     for r in layouts { if r.lane_count > mut_lane_cols { mut_lane_cols = r.lane_count } }
     let cell_w = if s.pixel_cell_w > 0u64 { s.pixel_cell_w } else { 10u64 }
     let cell_h = if s.pixel_cell_h > 0u64 { s.pixel_cell_h } else { 20u64 }
-    let pitch_scale = if s.pixel_lane_pitch >= 1.5 && s.pixel_lane_pitch <= 4.0 { s.pixel_lane_pitch } else { 2.35 }
+    let pitch_scale = effective_lane_pitch(s.pixel_lane_pitch, width_cells)
     let dot_scale = if s.pixel_dot_scale >= 0.5 && s.pixel_dot_scale <= 2.0 { s.pixel_dot_scale } else { 1.0 }
     let line_scale = if s.pixel_line_scale >= 0.5 && s.pixel_line_scale <= 2.5 { s.pixel_line_scale } else { 1.0 }
     let gutter_cols = gutter_cols(mut_lane_cols, cell_w, pitch_scale)
@@ -367,12 +371,12 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
     let sh = h * 2u64
     let ss: Vec<u8> = Vec.with_capacity(sw * sh * 4u64)
     for _ in 0..sw * sh * 4u64 { ss.push(0u8) }
-    let line_final = if 0.10f64 * cell_h.to_f64() > 2.0f64 { 0.10f64 * cell_h.to_f64() } else { 2.0f64 }
+    let line_final = if 0.085f64 * cell_h.to_f64() > 2.0f64 { 0.085f64 * cell_h.to_f64() } else { 2.0f64 }
     let thick = line_final * line_scale * 2.0
     let dot_r = 0.26f64 * cell_h.to_f64() * dot_scale * 2.0
     let ring_stroke_final = if 0.09f64 * cell_h.to_f64() > 2.0f64 { 0.09f64 * cell_h.to_f64() } else { 2.0f64 }
     let stroke = ring_stroke_final * 2.0
-    let curve_off = 0.65f64 * cell_h.to_f64() * 2.0
+    let curve_off = 0.75f64 * cell_h.to_f64() * 2.0
     let commit_avail = if body_rows > dirty_offset { body_rows - dirty_offset } else { 0u64 }
     let end = if top + commit_avail < rows_all.len() { top + commit_avail } else { rows_all.len() }
     let sel_x = 0.0f64
@@ -440,7 +444,7 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         })
     }
     let rail_excl = thick * 0.5 + 2.0
-    let cross_r = (line_final * line_scale + 2.0) * 2.0
+    let cross_r = (line_final * line_scale + 3.0) * 2.0
     let dot_excl = dot_r + cross_r + 4.0
 
     let i = top

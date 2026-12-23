@@ -33,14 +33,21 @@ test "spacing geometry: pitch, dot diameter and gutter formula" {
     assert holygit.pixel_raster.gutter_cols(1u64, 10u64, 2.0) == 2u64
     assert holygit.pixel_raster.gutter_cols(3u64, 10u64, 2.0) == 6u64
     assert holygit.pixel_raster.gutter_cols(6u64, 10u64, 2.0) == 12u64
-    assert holygit.pixel_raster.gutter_cols(20u64, 10u64, 2.0) == 20u64
+    assert holygit.pixel_raster.gutter_cols(20u64, 10u64, 2.0) == 24u64
     assert holygit.pixel_raster.gutter_cols(1u64, 10u64, 2.35) == 2u64
     assert holygit.pixel_raster.gutter_cols(3u64, 10u64, 2.35) == 7u64
     assert holygit.pixel_raster.gutter_cols(6u64, 10u64, 2.35) == 14u64
-    assert holygit.pixel_raster.gutter_cols(20u64, 10u64, 2.35) == 20u64
-    let p0 = holygit.pixel_raster.lane_center_px(0u64, 10u64, 2.35)
-    let p1 = holygit.pixel_raster.lane_center_px(1u64, 10u64, 2.35)
-    assert (p1 - p0 - 23.5).abs() < 0.001
+    assert holygit.pixel_raster.gutter_cols(20u64, 10u64, 2.35) == 24u64
+    assert holygit.pixel_raster.gutter_cols(1u64, 10u64, 3.0) == 2u64
+    assert holygit.pixel_raster.gutter_cols(3u64, 10u64, 3.0) == 8u64
+    assert holygit.pixel_raster.gutter_cols(6u64, 10u64, 3.0) == 17u64
+    assert holygit.pixel_raster.gutter_cols(20u64, 10u64, 3.0) == 24u64
+    let p0 = holygit.pixel_raster.lane_center_px(0u64, 10u64, 3.0)
+    let p1 = holygit.pixel_raster.lane_center_px(1u64, 10u64, 3.0)
+    assert (p1 - p0 - 30.0).abs() < 0.001
+    assert (holygit.pixel_raster.effective_lane_pitch(3.0, 100u64) - 2.35).abs() < 0.001
+    assert (holygit.pixel_raster.effective_lane_pitch(3.0, 140u64) - 3.0).abs() < 0.001
+    assert holygit.pixel_raster.gutter_cols(3u64, 10u64, 2.35) == 7u64
     assert holygit.pixel_raster.connector_offset_px(1u64, 0u64, 20u64) != holygit.pixel_raster.connector_offset_px(2u64, 0u64, 20u64)
 
     // Filled dot at default 0.26*cell_h scale: diameter 0.52*cell_h +-1px.
@@ -114,7 +121,7 @@ test "seamless: vertical lane has no transparent rows and buffer dims exact" {
 test "seamless: crossing gap is transparent and curve endpoint touches dot edge" {
     let s = crossing_state()
     let img = holygit.pixel_raster.render(s, 140u64, 4u64, 0u64, 0u64)
-    assert img.w == 9u64 * 10u64
+    assert img.w == 11u64 * 10u64
     assert img.h == 4u64 * 20u64
     let found_alpha0 = false
     let found_opaque = false
