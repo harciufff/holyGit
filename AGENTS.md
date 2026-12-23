@@ -307,3 +307,13 @@ theme choice, Windows support, plugin system, telemetry, accounts.
 - Same-file conflict warnings from `conflicts.blood` (pure, tested); ignored files absent, clean worktrees never warn.
 - Search is fuzzy (pure scorer in `fuzzy.blood`: subsequence + contiguity/case/word-boundary bonuses, ranks subject/author/hash/refs). Diff view has a pure keyword/string/comment/number highlighter capped at 500 lines, plain fallback for unknown types. (`pkg/fuzzy` and `pkg/syntax` are not direct deps; implementations are local and pure.)
 - Binary name remains `holy`.
+
+## Graph renderer (tournament winner: A orthogonal)
+
+- The graph uses the 2-column-pitch orthogonal renderer: lane N sits at column 2N,
+  connectors at 2N+1, with `╭ ╮ ╰ ╯ ├ ┬ ┼` junctions and bold lanes.
+- Dot legend: `●` filled = normal commit, `○` hollow = merge commit, color = lane
+  and pill color for that row, accent/bold = HEAD commit.
+- Branch/tag labels are inline background pills immediately before the subject.
+- Merged branch labels are hidden unless live in a worktree; `b` toggles them.
+- `--graph=kitty` is only on the tournament B variant (not merged); A is default.

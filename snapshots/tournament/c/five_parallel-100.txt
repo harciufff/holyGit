@@ -1,0 +1,24 @@
+○\     merge: lane/a into main                                                H harjeet  now m000000
+│├○    merge: lane/b into main                                                A   agent   1h m100000
+│├┼○   merge: lane/c into main                                                H harjeet   2h m200000
+│├┼┼○  merge: lane/d into main                                                A   agent   3h m300000
+│├┼┼┼○  main merge: lane/e into main                                          H harjeet   4h m400000
+●┤││││  lane/a feat: parallel lane 0 work                                     A   agent   5h x000000
+ ├●│││  lane/b feat: parallel lane 1 work                                     A   agent   6h x100000
+ ├─●││  lane/c feat: parallel lane 2 work                                     A   agent   7h x200000
+ ├──●│  lane/d feat: parallel lane 3 work                                     A   agent   8h x300000
+ ├───● feat: parallel lane 4 work                                             A   agent   9h x400000
+ ●     docs: root                                                             H harjeet  10h root000
+
+
+
+
+
+
+
+
+
+
+
+
+

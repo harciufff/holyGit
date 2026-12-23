@@ -1,0 +1,24 @@
+○\    main merge: long-lived branch                                                                                   H harjeet  now merge00
+││●  chore: main 0                                                                                                    H harjeet   1h  main00
+││●  chore: main 1                                                                                                    H harjeet   2h  main01
+││●  chore: main 2                                                                                                    H harjeet   3h  main02
+││●  chore: main 3                                                                                                    H harjeet   4h  main03
+││●  chore: main 4                                                                                                    H harjeet   5h  main04
+││●  chore: main 5                                                                                                    H harjeet   6h  main05
+│││●  feature/long feat: long lived 0                                                                                 A   agent   7h  long00
+│││● feat: long lived 1                                                                                               A   agent   8h  long01
+│││● feat: long lived 2                                                                                               A   agent   9h  long02
+│││● feat: long lived 3                                                                                               A   agent  10h  long03
+│││● feat: long lived 4                                                                                               A   agent  11h  long04
+││├● feat: long lived 5                                                                                               A   agent  12h  long05
+││●  docs: base                                                                                                       H harjeet  13h base000
+
+
+
+
+
+
+
+
+
+
