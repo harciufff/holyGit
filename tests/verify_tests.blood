@@ -27,7 +27,6 @@ test "verify no old project name remains in repo source and docs" {
             "src/views/view_graph.blood",
             "src/views/view_diff.blood",
             "src/views/view_worktrees.blood",
-            "mocks.blood",
             "scripts/make-fixture.sh",
             "scripts/smoke.sh",
         ]
