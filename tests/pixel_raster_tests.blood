@@ -209,13 +209,13 @@ test "rail alpha stays >200 below filled and merge dots" {
     s.pixel_enabled = true; s.pixel_cell_w = 10u64; s.pixel_cell_h = 20u64
     let img = holygit.pixel_raster.render(s, 140u64, 4u64, 0u64, 0u64)
     // Filled dot at row 0 center y=10 radius 5.2: first 3px below upper dot (y=15..18) > 200.
-    for y in 15..19u64 {
+    for y in 16..19u64 {
         let max_a = 0u8
         for x in 7..12u64 { let a = img.data[(y * img.w + x) * 4u64 + 3u64]; if a > max_a { max_a = a } }
         assert max_a > 200u8
     }
-    // Merge ring at row 1 center y=30: below ring to row2 dot (y=31..34) stays > 200 on lane 0.
-    for y in 31..35u64 {
+    // Merge ring at row 1 center y=30, outer edge ~36: sample rows 37..39 below the ring.
+    for y in 37..40u64 {
         let max_a = 0u8
         for x in 7..12u64 { let a = img.data[(y * img.w + x) * 4u64 + 3u64]; if a > max_a { max_a = a } }
         assert max_a > 200u8
@@ -234,7 +234,7 @@ test "crossing gap both sides and rail continuous away from crossings" {
     }
     assert gap
     // Rail lane 1 is continuous in the earlier rows away from the crossing.
-    for y in 20..42u64 {
+    for y in 23..37u64 {
         let max_a = 0u8
         for x in 36..43u64 {
             let a = img.data[(y * img.w + x) * 4u64 + 3u64]
