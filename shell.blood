@@ -148,6 +148,16 @@ priv fn clone_commits(src: Vec<holygit.Commit>) -> Vec<holygit.Commit> {
     out
 }
 
+priv fn clone_strs(src: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(src.len())
+    let i = 0u64
+    while i < src.len() {
+        out.push(src[i].clone())
+        i += 1u64
+    }
+    out
+}
+
 priv fn clone_worktrees(src: Vec<holygit.WorktreeInfo>) -> Vec<holygit.WorktreeInfo> {
     let out: Vec<holygit.WorktreeInfo> = Vec.with_capacity(src.len())
     for i in 0..src.len() {
@@ -161,9 +171,19 @@ priv fn clone_worktrees(src: Vec<holygit.WorktreeInfo>) -> Vec<holygit.WorktreeI
             staged: w.staged,
             unstaged: w.unstaged,
             untracked: w.untracked,
+            conflicted: w.conflicted,
             last_subject: w.last_subject.clone(),
             last_time: w.last_time,
             detached: w.detached,
+            head: w.head.clone(),
+            bare: w.bare,
+            locked: w.locked,
+            locked_reason: w.locked_reason.clone(),
+            prunable: w.prunable,
+            prunable_reason: w.prunable_reason.clone(),
+            upstream_gone: w.upstream_gone,
+            dirty_files: clone_strs(w.dirty_files),
+            upstream: w.upstream.clone(),
         })
     }
     out

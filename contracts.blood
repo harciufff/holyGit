@@ -14,6 +14,9 @@ pub enum Overlay {
     Help,
     Search,
     ConfirmRevert,
+    ConfirmRemove,
+    ConfirmPrune,
+    WarningList,
 }
 
 @derive(Copy)
@@ -37,15 +40,27 @@ pub struct Commit {
 pub struct WorktreeInfo {
     pub branch: str,
     pub path: str,
-    pub is_main: bool,
-    pub ahead: u64,
-    pub behind: u64,
-    pub staged: u64,
-    pub unstaged: u64,
-    pub untracked: u64,
-    pub last_subject: str,
-    pub last_time: i64,
-    pub detached: bool,
+    pub is_main: bool = false,
+    pub ahead: u64 = 0,
+    pub behind: u64 = 0,
+    pub staged: u64 = 0,
+    pub unstaged: u64 = 0,
+    pub untracked: u64 = 0,
+    pub conflicted: u64 = 0,
+    pub last_subject: str = "",
+    pub last_time: i64 = 0,
+    pub detached: bool = false,
+    pub head: str = "",
+    pub bare: bool = false,
+    pub locked: bool = false,
+    pub locked_reason: str = "",
+    pub prunable: bool = false,
+    pub prunable_reason: str = "",
+    pub upstream_gone: bool = false,
+    /// Every file with staged, unstaged or untracked changes (absolute-to-worktree relative paths).
+    pub dirty_files: Vec<str> = Vec.new(),
+    /// Worktree branch's upstream name (`origin/main`), empty when none.
+    pub upstream: str = "",
 }
 
 pub struct RepoInfo {

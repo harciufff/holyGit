@@ -1,0 +1,22 @@
+/// Lane E: fuzzy search. STUB.
+namespace holygit.fuzzy
+
+/// Match score; negative means no match. Higher is better.
+pub fn score(query: str, text: str) -> i64 {
+    let _ = query
+    let _ = text
+    -1
+}
+
+/// Filter and rank commits by fuzzy match across subject, author, hash and refs.
+pub fn rank_commits(query: str, commits: Vec<holygit.Commit>) -> Vec<holygit.Commit> {
+    let _ = query
+    let out: Vec<holygit.Commit> = Vec.with_capacity(commits.len())
+    for c in commits {
+        out.push(holygit.Commit {
+            hash: c.hash.clone(), short: c.short.clone(), parents: c.parents.clone(),
+            refs: c.refs.clone(), author: c.author.clone(), time: c.time, subject: c.subject.clone(),
+        })
+    }
+    out
+}

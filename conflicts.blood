@@ -1,0 +1,22 @@
+/// Lane D: same-file conflict warning between worktrees. STUB.
+namespace holygit.conflicts
+
+/// Sorted relative paths dirty in both `a` and `b`.
+pub fn overlap_files(a: holygit.WorktreeInfo, b: holygit.WorktreeInfo) -> Vec<str> {
+    let _ = a
+    let _ = b
+    Vec.new()
+}
+
+/// Empty when no conflict, else a short warning label naming the other branch and file count.
+pub fn warning_label(wt: holygit.WorktreeInfo, all: Vec<holygit.WorktreeInfo>) -> str {
+    let _ = wt
+    let _ = all
+    ""
+}
+
+/// Human-readable lines for the warning-list overlay (`w`).
+pub fn warning_lines(all: Vec<holygit.WorktreeInfo>) -> Vec<str> {
+    let _ = all
+    Vec.new()
+}

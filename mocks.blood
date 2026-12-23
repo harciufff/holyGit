@@ -25,17 +25,17 @@ pub fn fixture_worktrees() -> Vec<WorktreeInfo> {
     let out: Vec<WorktreeInfo> = Vec.new()
     out.push(WorktreeInfo {
         branch: "main".clone(), path: "/tmp/holygit-fixture".clone(), is_main: true,
-        ahead: 1, behind: 0, staged: 0, unstaged: 2, untracked: 1,
+        ahead: 1, behind: 0, staged: 0, unstaged: 2, untracked: 1, conflicted: 0, head: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2", dirty_files: ["src/main.blood".clone(), "README.md".clone(), "notes.txt".clone()],
         last_subject: "feat: merge lane/graph into main".clone(), last_time: 1766500000, detached: false,
     })
     out.push(WorktreeInfo {
         branch: "lane/graph".clone(), path: "/tmp/holygit-fixture-lanes/graph".clone(), is_main: false,
-        ahead: 3, behind: 1, staged: 1, unstaged: 0, untracked: 0,
+        ahead: 3, behind: 1, staged: 1, unstaged: 0, untracked: 0, conflicted: 0, head: "d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5", dirty_files: ["src/main.blood".clone()],
         last_subject: "fix: lane colors stable per branch".clone(), last_time: 1766497500, detached: false,
     })
     out.push(WorktreeInfo {
         branch: "lane/git".clone(), path: "/tmp/holygit-fixture-lanes/git".clone(), is_main: false,
-        ahead: 0, behind: 2, staged: 0, unstaged: 0, untracked: 0,
+        ahead: 0, behind: 2, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, head: "e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6", dirty_files: Vec.new(),
         last_subject: "docs: initial commit".clone(), last_time: 1766490000, detached: false,
     })
     out
