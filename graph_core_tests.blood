@@ -1,0 +1,92 @@
+/// Ported/adapted from Gitunia tests (MIT): graph topology and splicer.
+namespace holygit.graph_core_tests
+
+priv fn c(hash: str, parents: Vec<str>, refs: Vec<str>) -> holygit.Commit {
+    holygit.Commit { hash: hash.clone(), short: hash.clone(), parents: parents.clone(), refs: refs.clone(), author: "a".clone(), time: 0i64, subject: hash.clone() }
+}
+
+test "ported branch colors use stable name hash" {
+    assert holygit.graph_core.preferred_slot("main", 12u64) == holygit.graph_core.preferred_slot("main", 12u64)
+    assert holygit.graph_core.preferred_slot("lane/a", 12u64) < 12u64
+    assert holygit.graph_core.short_branch_name(true, "origin/main") == "main"
+    assert holygit.graph_core.short_branch_name(false, "lane/a") == "lane/a"
+}
+
+test "ported linear layout edges and colors" {
+    let cs: Vec<holygit.Commit> = Vec.new()
+    cs.push(c("c", ["b"], Vec.new()))
+    cs.push(c("b", ["a"], Vec.new()))
+    cs.push(c("a", [], ["main".clone()]))
+    let rows = holygit.graph_core.layout(cs, "main")
+    assert rows.len() == 3u64
+    assert rows[0].lane == 0u64 && rows[0].lane_count == 1u64
+    assert rows[0].edges.len() == 1u64
+    assert rows[0].edges[0].kind == holygit.graph_core.EdgeKind.Outgoing
+    assert rows[1].edges.len() == 2u64
+    assert rows[1].edges[0].kind == holygit.graph_core.EdgeKind.Incoming
+    assert rows[1].edges[1].kind == holygit.graph_core.EdgeKind.Outgoing
+    assert rows[0].node_color == rows[0].edges[0].color
+}
+
+test "ported merge forks colors avoiding collisions" {
+    let cs: Vec<holygit.Commit> = Vec.new()
+    cs.push(c("m", ["a", "b"], ["main".clone()]))
+    cs.push(c("a", ["base"], Vec.new()))
+    cs.push(c("b", ["base"], Vec.new()))
+    cs.push(c("base", [], Vec.new()))
+    let rows = holygit.graph_core.layout(cs, "main")
+    assert rows.len() == 4u64
+    assert rows[0].lane_count == 2u64
+    let out_count = 2u64
+    let n = 0u64
+    for e in rows[0].edges {
+        if e.kind == holygit.graph_core.EdgeKind.Outgoing { n += 1u64 }
+    }
+    assert n == out_count
+    // dot and outgoing line to second parent share a slot with the label pill at the tip
+    assert rows[0].label_slots.len() >= 1u64
+    assert rows[0].label_slots[0].slot == rows[0].node_color
+    // topology validator: every lane within lane_count
+    for r in rows {
+        assert r.lane < r.lane_count
+        for e in r.edges {
+            assert e.from_lane < r.lane_count
+            assert e.to_lane < r.lane_count
+        }
+    }
+}
+
+test "ported octopus and criss-cross topology validator" {
+    let oct: Vec<holygit.Commit> = Vec.new()
+    oct.push(c("o", ["a", "b", "d"], ["main".clone()]))
+    oct.push(c("a", [], Vec.new()))
+    oct.push(c("b", [], Vec.new()))
+    oct.push(c("d", [], Vec.new()))
+    let rows = holygit.graph_core.layout(oct, "main")
+    assert rows[0].lane_count == 3u64
+    for r in rows { assert r.lane < r.lane_count }
+
+    let cross: Vec<holygit.Commit> = Vec.new()
+    cross.push(c("a", ["b", "c"], ["main".clone()]))
+    cross.push(c("b", ["d"], Vec.new()))
+    cross.push(c("c", ["d"], Vec.new()))
+    cross.push(c("d", [], Vec.new()))
+    let r2 = holygit.graph_core.layout(cross, "main")
+    assert r2.len() == 4u64
+    for r in r2 { assert r.lane < r.lane_count }
+}
+
+test "ported splicer joins identical rows and keeps tail" {
+    let cs: Vec<holygit.Commit> = Vec.new()
+    cs.push(c("c", ["b"], ["main".clone()]))
+    cs.push(c("b", ["a"], Vec.new()))
+    cs.push(c("a", [], Vec.new()))
+    let prev = holygit.graph_core.layout(cs, "main")
+    let added: Vec<holygit.graph_core.GraphRow> = Vec.new()
+    added.push(prev[0].clone())
+    assert holygit.graph_core.find_join(prev.clone(), added.clone()) == 0i64
+    let spliced = holygit.graph_core.splice(prev.clone(), added, 0i64)
+    assert spliced.len() == 3u64
+    assert spliced[1].hash == "b"
+    assert spliced[2].hash == "a"
+}

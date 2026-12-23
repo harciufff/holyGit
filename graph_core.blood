@@ -1,0 +1,395 @@
+/// Ported from Gitunia (github.com/Aleksanderis/Gitunia), MIT License.
+/// Copyright (c) Aleksandras T. Original files: Gitunia.Core/Graph/GraphLayoutBuilder.cs,
+/// BranchColors.cs, GraphRow.cs, GraphEdge.cs, GraphEdgeKind.cs, BranchSlot.cs, GraphSplicer.cs.
+/// Translated to Blood for holyGit; keep attribution in NOTICE.
+namespace holygit.graph_core
+
+pub const SLOT_COUNT: u64 = 12u64
+pub const NEAR_ROW_COUNT: i64 = 50i64
+pub const COLOR_COUNT: u64 = SLOT_COUNT
+
+@derive(Copy, Eq)
+pub enum EdgeKind {
+    Incoming,
+    Through,
+    Outgoing,
+}
+
+@derive(Copy, Eq)
+pub struct GraphEdge {
+    pub kind: EdgeKind,
+    pub from_lane: u64,
+    pub to_lane: u64,
+    pub color: u64,
+}
+
+@derive(Eq)
+pub struct BranchSlot {
+    pub name: str,
+    pub slot: u64,
+}
+
+pub struct GraphRow {
+    pub hash: str,
+    pub lane: u64,
+    pub lane_count: u64,
+    pub edges: Vec<GraphEdge>,
+    pub lane_fingerprint: u64,
+    pub node_color: u64,
+    pub color_chosen_by_name: bool,
+    pub label_slots: Vec<BranchSlot>,
+}
+
+@derive(Copy)
+pub struct RecentTip {
+    pub row: i64,
+    pub slot: u64,
+}
+
+/// FNV-1a; Gitunia hashes UTF-16 chars, ASCII branch names hash identically.
+pub fn hash_of(name: str) -> u64 {
+    let hash: u64 = 2166136261u64
+    let i = 0u64
+    while i < name.len() {
+        hash = ((hash ^ name.byte(i).to_u64()) * 16777619u64) & 0xFFFFFFFFu64
+        i += 1u64
+    }
+    hash
+}
+
+pub fn preferred_slot(name: str, slot_count: u64) -> u64 {
+    hash_of(name) % slot_count
+}
+
+pub fn is_remote_name(name: str) -> bool {
+    name.starts_with("origin/") || name.starts_with("upstream/")
+}
+
+/// Branch name without remote prefix; local and remote-tracking branch share a name.
+pub fn short_branch_name(kind_is_remote: bool, name: str) -> str {
+    if kind_is_remote {
+        let i = name.find("/") ?? name.len()
+        if i < name.len() { return name[i + 1u64..name.len()].clone() }
+    }
+    name.clone()
+}
+
+/// Primary branch name of a commit's refs (checked-out first, then smallest local, then remote short name).
+pub fn primary_name(refs: Vec<str>, current_branch: str) -> str {
+    let local = "".clone()
+    let remote = "".clone()
+    for r in refs {
+        if r.starts_with("tag:") { continue }
+        if r == current_branch && !is_remote_name(r) {
+            return r.clone()
+        }
+        let is_rem = is_remote_name(r)
+        let name = short_branch_name(is_rem, r)
+        if name == "HEAD" && is_rem { continue }
+        if !is_rem {
+            if local.len() == 0u64 || name < local { local = name }
+        } else {
+            if remote.len() == 0u64 || name < remote { remote = name }
+        }
+    }
+    if local.len() > 0u64 { return local }
+    remote
+}
+
+/// Map commit hash -> primary branch name for all commits carrying a branch ref.
+pub fn tips_of(commits: Vec<holygit.Commit>, current_branch: str) -> std.Map<str, str> {
+    let out = std.Map.new<str, str>()
+    for c in commits {
+        let name = primary_name(c.refs.clone(), current_branch)
+        if name.len() > 0u64 {
+            out.put(c.hash.clone(), name)
+        }
+    }
+    out
+}
+
+pub struct GraphBuilder {
+    pub lanes: Vec<str>,
+    pub lane_slots: Vec<u64>,
+    pub lane_named: Vec<bool>,
+    pub rows: Vec<GraphRow>,
+    pub named_slots: std.Map<str, u64>,
+    pub recent_tips: Vec<RecentTip>,
+    pub branch_tips: std.Map<str, str>,
+    pub color_count: u64,
+}
+
+pub fn GraphBuilder.new(move branch_tips: std.Map<str, str>, color_count: u64) -> GraphBuilder {
+    let cc = if color_count < 1u64 { 1u64 } else if color_count > SLOT_COUNT { SLOT_COUNT } else { color_count }
+    GraphBuilder {
+        lanes: Vec.new(),
+        lane_slots: Vec.new(),
+        lane_named: Vec.new(),
+        rows: Vec.new(),
+        named_slots: std.Map.new<str, u64>(),
+        recent_tips: Vec.new(),
+        branch_tips: branch_tips,
+        color_count: cc,
+    }
+}
+
+pub fn GraphBuilder.find_lane(b: GraphBuilder, hash: str) -> i64 {
+    for i in 0..b.lanes.len() {
+        if b.lanes[i].len() > 0u64 && b.lanes[i] == hash { return i.to_i64() }
+    }
+    -1i64
+}
+
+pub fn GraphBuilder.find_free_lane(b: GraphBuilder) -> u64 {
+    for i in 0..b.lanes.len() {
+        if b.lanes[i].len() == 0u64 { return i }
+    }
+    b.lanes.len()
+}
+
+pub fn GraphBuilder.ensure_lane(mut b: GraphBuilder, lane: u64) {
+    while b.lanes.len() <= lane {
+        b.lanes.push("".clone())
+        b.lane_slots.push(0u64)
+        b.lane_named.push(false)
+    }
+}
+
+pub fn GraphBuilder.is_slot_in_use(b: GraphBuilder, slot: u64) -> bool {
+    for tip in b.recent_tips {
+        if tip.slot == slot { return true }
+    }
+    for i in 0..b.lanes.len() {
+        if b.lanes[i].len() > 0u64 && b.lane_slots[i] == slot { return true }
+    }
+    false
+}
+
+pub fn GraphBuilder.free_slot_from(b: GraphBuilder, preferred: u64) -> u64 {
+    let offset = 0u64
+    while offset < b.color_count {
+        let slot = (preferred + offset) % b.color_count
+        if !is_slot_in_use(b, slot) { return slot }
+        offset += 1u64
+    }
+    preferred
+}
+
+pub fn GraphBuilder.slot_for_name(mut b: GraphBuilder, name: str) -> u64 {
+    match b.named_slots.get_cloned_str(name) {
+        Option.Some(s) => s,
+        Option.None => {
+            let slot = free_slot_from(b, preferred_slot(name, b.color_count))
+            b.named_slots.put(name.clone(), slot)
+            slot
+        },
+    }
+}
+
+pub fn GraphBuilder.slot_for_new_lane(mut b: GraphBuilder, hash: str) -> u64 {
+    match b.branch_tips.get_cloned_str(hash) {
+        Option.Some(name) => slot_for_name(mut b, name),
+        Option.None => free_slot_from(b, hash_of(hash) % b.color_count),
+    }
+}
+
+pub fn GraphBuilder.slot_avoiding(b: GraphBuilder, slot: u64, avoided: i64) -> u64 {
+    if avoided < 0 || slot != avoided.to_u64() || b.color_count == 1u64 { return slot }
+    let offset = 1u64
+    while offset < b.color_count {
+        let candidate = (slot + offset) % b.color_count
+        if !is_slot_in_use(b, candidate) { return candidate }
+        offset += 1u64
+    }
+    (slot + 1u64) % b.color_count
+}
+
+fn ended_slot_of(edges: Vec<GraphEdge>, lane: u64) -> i64 {
+    for e in edges {
+        if e.kind == EdgeKind.Incoming && e.from_lane == lane {
+            return e.color.to_i64()
+        }
+    }
+    -1i64
+}
+
+pub fn GraphBuilder.fingerprint(b: GraphBuilder) -> u64 {
+    let hash: u64 = 2166136261u64
+    for i in 0..b.lanes.len() {
+        if b.lanes[i].len() > 0u64 {
+            hash = (hash ^ (hash_of(b.lanes[i]) & 0xFFFFFFFFu64)) & 0xFFFFFFFFu64
+            hash = (hash ^ ((i + 1u64) * 2654435761u64)) & 0xFFFFFFFFu64
+            hash = (hash ^ ((b.lane_slots[i] + 1u64) * 40503u64)) & 0xFFFFFFFFu64
+            hash = (hash * 16777619u64) & 0xFFFFFFFFu64
+        }
+    }
+    if hash == 0u64 { 1u64 } else { hash }
+}
+
+pub fn GraphBuilder.trim_free_lanes(mut b: GraphBuilder) {
+    let mut_count = b.lanes.len()
+    while mut_count > 0u64 && b.lanes[mut_count - 1u64].len() == 0u64 {
+        mut_count -= 1u64
+    }
+    while b.lanes.len() > mut_count {
+        let _ = b.lanes.try_pop()
+        let _ = b.lane_slots.try_pop()
+        let _ = b.lane_named.try_pop()
+    }
+}
+
+pub fn GraphBuilder.append(mut b: GraphBuilder, c: holygit.Commit) -> GraphRow {
+    let edges: Vec<GraphEdge> = Vec.with_capacity(b.lanes.len() + c.parents.len())
+    let row_index = b.rows.len().to_i64()
+    let keep = 0u64
+    let temp: Vec<RecentTip> = Vec.new()
+    for tip in b.recent_tips {
+        if row_index - tip.row <= NEAR_ROW_COUNT {
+            temp.push(tip)
+        }
+    }
+    b.recent_tips = temp
+
+    let found = b.find_lane(c.hash)
+    let is_tip = found < 0
+    let node_lane = if found >= 0 {
+        found.to_u64()
+    } else {
+        let l = b.find_free_lane()
+        b.ensure_lane(l)
+        b.lane_slots[l] = b.slot_for_new_lane(c.hash)
+        l
+    }
+    let node_color = b.lane_slots[node_lane]
+    let color_chosen_by_name = is_tip
+
+    let lane_i = 0u64
+    while lane_i < b.lanes.len() {
+        if b.lanes[lane_i].len() > 0u64 {
+            if b.lanes[lane_i] == c.hash {
+                edges.push(GraphEdge { kind: EdgeKind.Incoming, from_lane: lane_i, to_lane: node_lane, color: b.lane_slots[lane_i] })
+                if b.lane_named[lane_i] { color_chosen_by_name = true }
+                b.lane_named[lane_i] = false
+                b.lanes[lane_i] = "".clone()
+            } else {
+                edges.push(GraphEdge { kind: EdgeKind.Through, from_lane: lane_i, to_lane: lane_i, color: b.lane_slots[lane_i] })
+            }
+        }
+        lane_i += 1u64
+    }
+
+    let pi = 0u64
+    while pi < c.parents.len() {
+        let parent = c.parents[pi].clone()
+        let parent_lane = if pi == 0u64 {
+            b.lane_slots[node_lane] = node_color
+            b.lanes[node_lane] = parent.clone()
+            node_lane
+        } else {
+            let existing = b.find_lane(parent)
+            if existing >= 0 {
+                existing.to_u64()
+            } else {
+                let fl = b.find_free_lane()
+                b.ensure_lane(fl)
+                b.lane_slots[fl] = b.slot_for_new_lane(parent.clone())
+                let avoided = ended_slot_of(edges.clone(), fl)
+                b.lane_slots[fl] = b.slot_avoiding(b.lane_slots[fl], avoided)
+                b.lanes[fl] = parent.clone()
+                b.lane_named[fl] = true
+                fl
+            }
+        }
+        edges.push(GraphEdge { kind: EdgeKind.Outgoing, from_lane: node_lane, to_lane: parent_lane, color: b.lane_slots[parent_lane] })
+        pi += 1u64
+    }
+
+    let label_slots: Vec<BranchSlot> = Vec.new()
+    match b.branch_tips.get_cloned_str(c.hash) {
+        Option.Some(primary) => {
+            let slot = if is_tip { node_color } else { b.slot_for_name(primary.clone()) }
+            label_slots.push(BranchSlot { name: primary.clone(), slot: slot })
+            b.recent_tips.push(RecentTip { row: row_index, slot: slot })
+            for r in c.refs {
+                if r.starts_with("tag:") || r == primary { continue }
+                if primary_name([r.clone()].clone(), "") == primary { continue }
+                let n = short_branch_name(is_remote_name(r), r)
+                let s = b.slot_for_name(n.clone())
+                label_slots.push(BranchSlot { name: n.clone(), slot: s })
+            }
+        },
+        Option.None => {},
+    }
+
+    let lane_count = b.lanes.len()
+    let fp = b.fingerprint()
+    b.trim_free_lanes()
+    let row = GraphRow {
+        hash: c.hash.clone(),
+        lane: node_lane,
+        lane_count: lane_count,
+        edges: edges.clone(),
+        lane_fingerprint: fp,
+        node_color: node_color,
+        color_chosen_by_name: color_chosen_by_name,
+        label_slots: label_slots,
+    }
+    b.rows.push(row.clone())
+    row
+}
+
+pub fn layout(commits: Vec<holygit.Commit>, current_branch: str) -> Vec<GraphRow> {
+    let b = GraphBuilder.new(tips_of(commits.clone(), current_branch), COLOR_COUNT)
+    for c in commits {
+        let _ = b.append(c)
+    }
+    b.rows
+}
+
+// ---- splicer (GraphSplicer.cs) ----
+
+pub fn same_layout(a: GraphRow, b: GraphRow) -> bool {
+    if a.lane_fingerprint == 0u64 { return false }
+    if a.hash != b.hash || a.lane != b.lane || a.lane_count != b.lane_count { return false }
+    if a.lane_fingerprint != b.lane_fingerprint { return false }
+    if a.edges.len() != b.edges.len() { return false }
+    for i in 0..a.edges.len() {
+        if a.edges[i] != b.edges[i] { return false }
+    }
+    true
+}
+
+/// Index in `added` of the first row matching the previous graph with the same layout, else -1.
+pub fn find_join(previous: Vec<GraphRow>, added: Vec<GraphRow>) -> i64 {
+    let highest = -1i64
+    for i in 0..added.len() {
+        let p = -1i64
+        for j in 0..previous.len() {
+            if previous[j].hash == added[i].hash { p = j.to_i64(); break }
+        }
+        if p < 0 || p <= highest {
+            let m = if p > highest { p } else { highest }
+            highest = m
+            continue
+        }
+        highest = p
+        if same_layout(previous[p.to_u64()], added[i]) {
+            return i.to_i64()
+        }
+    }
+    -1i64
+}
+
+/// New rows up to the join, then the previous rows below the join.
+pub fn splice(previous: Vec<GraphRow>, added: Vec<GraphRow>, join: i64) -> Vec<GraphRow> {
+    let out: Vec<GraphRow> = Vec.new()
+    for r in added { out.push(r.clone()) }
+    if join >= 0 && join.to_u64() + 1u64 < previous.len() {
+        let start = join.to_u64() + 1u64
+        while start < previous.len() {
+            out.push(previous[start].clone())
+            start += 1u64
+        }
+    }
+    out
+}
