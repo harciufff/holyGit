@@ -120,17 +120,24 @@ pub struct CliArgs {
     pub repo: str = ".",
     pub watch: bool = true,
     pub lanes_heavy: bool = false,
+    pub glyph_mode: str = "unicode",
 }
 
 /// Pure argv parser: flags may appear before or after the repo path.
 pub fn parse_cli(args: Vec<str>) -> CliArgs {
-    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false }
+    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone() }
     let repo_set = false
     for a in args {
         if a == "--no-watch" {
             out.watch = false
         } else if a == "--lanes=heavy" {
             out.lanes_heavy = true
+        } else if a == "--glyphs=nf" {
+            out.glyph_mode = "nf".clone()
+        } else if a == "--glyphs=ascii" {
+            out.glyph_mode = "ascii".clone()
+        } else if a == "--glyphs=unicode" {
+            out.glyph_mode = "unicode".clone()
         } else if a.len() > 0 && a.byte(0) == '-' {
             // Unknown flag: ignore.
         } else if !repo_set {
@@ -194,6 +201,8 @@ pub struct AppState {
     pub commit_total: u64 = 0,
     /// Use Gitunia heavy lane lines (`--lanes=heavy`).
     pub lanes_heavy: bool = false,
+    /// Glyph set: unicode (default), nf, or ascii (`--glyphs=`).
+    pub glyph_mode: str = "unicode",
 }
 
 pub fn AppState.new(repo: str) -> AppState {

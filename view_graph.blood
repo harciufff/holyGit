@@ -217,6 +217,9 @@ priv fn pill_text(s: holygit.AppState, r: str, glyphs: holygit.graph_render.Glyp
         Option.Some(_) => " wt".clone(),
         Option.None => "".clone(),
     }
+    if glyphs.has_caps {
+        return "${prefix}${name}${wt}".clone()
+    }
     " ${prefix}${name}${wt} ".clone()
 }
 
@@ -256,7 +259,22 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let cols = v.width().to_u64()
     let now = clock_baseline(s)
     let hidden = hidden_refs(s)
-    let glyphs = if s.lanes_heavy { holygit.graph_render.GlyphSet.heavy() } else { holygit.graph_render.GlyphSet.unicode() }
+    let mut_glyphs = if s.glyph_mode == "nf" {
+        holygit.graph_render.GlyphSet.nf()
+    } else if s.glyph_mode == "ascii" {
+        holygit.graph_render.GlyphSet.ascii_set()
+    } else {
+        holygit.graph_render.GlyphSet.unicode()
+    }
+    let glyphs = if s.lanes_heavy && !mut_glyphs.ascii {
+        let h = holygit.graph_render.GlyphSet.heavy()
+        holygit.graph_render.GlyphSet {
+            node: h.node, merge_node: h.merge_node, line_node: h.line_node, lines: h.lines,
+            depart_right: h.depart_right, depart_left: h.depart_left, ellipsis: h.ellipsis,
+            current_branch: mut_glyphs.current_branch, local_branch: mut_glyphs.local_branch,
+            ascii: false, has_caps: mut_glyphs.has_caps,
+        }
+    } else { mut_glyphs }
 
     let lane_columns = 1u64
     for r in layouts {
@@ -316,7 +334,7 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
             let gap = 2u64
             let left_total = if cols > used_w + gap + right_w + 2u64 { cols - used_w - gap - right_w } else { 4u64 }
             let pill_w = 0u64
-            for r in refs { pill_w += cells(pill_text(s, r, glyphs.clone())) }
+            for r in refs { pill_w += cells(pill_text(s, r, glyphs.clone())) + (if glyphs.has_caps { 2u64 } else { 0u64 }) }
             let subj_w = if left_total > pill_w + 1u64 { left_total - pill_w } else { 1u64 }
 
             v.row_keyed("graph-row-${i}", width: .Fill, height: .fixed(1), background: bg) { mut v =>
@@ -337,7 +355,13 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                         let ptext = pill_text(s, r, glyphs.clone())
                         if cells(ptext) <= left_total {
                             let pcolor = if is_tag_ref(r) { warn } else { holygit.graph_render.slot_color(row_label_slot(row.clone(), r)) }
-                            v.span(ptext, tui.Style { foreground: pill_fg, background: pcolor, bold: true })
+                            if glyphs.has_caps {
+                                v.span(holygit.graph_render.nf_cap_left(), tui.Style { foreground: pcolor, bold: false })
+                                v.span(ptext, tui.Style { foreground: pill_fg, background: pcolor, bold: true })
+                                v.span(holygit.graph_render.nf_cap_right(), tui.Style { foreground: pcolor, bold: false })
+                            } else {
+                                v.span(ptext, tui.Style { foreground: pill_fg, background: pcolor, bold: true })
+                            }
                         }
                     }
                     let subject = clip_ellipsis(c.subject, subj_w)

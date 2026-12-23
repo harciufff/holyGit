@@ -1,0 +1,67 @@
+/// Optional Nerd Font glyph set tests and snapshots.
+namespace holygit.nf_snapshot_tests
+
+test "nf glyphs are single cell width" {
+    let glyphs = [
+        holygit.graph_render.nf_cap_left(),
+        holygit.graph_render.nf_cap_right(),
+        "\u{F418}".clone(),
+    ]
+    for g in glyphs {
+        assert ui.tokens.str_width_with(g, ui.tokens.WidthMethod.Unicode) == 1u64
+    }
+}
+
+test "glyph set fallback and nf markers" {
+    let uni = holygit.graph_render.GlyphSet.unicode()
+    assert uni.local_branch == "◇ "
+    assert !uni.has_caps
+    let nf = holygit.graph_render.GlyphSet.nf()
+    assert nf.has_caps
+    assert nf.local_branch.contains("\u{F418}")
+    assert nf.node == "●" && nf.merge_node == "○"
+    let asc = holygit.graph_render.GlyphSet.ascii_set()
+    assert asc.node == "*" && asc.merge_node == "o"
+    assert !asc.has_caps
+}
+
+priv fn state_for(mode: str) -> holygit.AppState {
+    let s = holygit.AppState.new("/tmp/holygit-fixture")
+    s.repo = "/tmp/holygit-fixture".clone()
+    s.repo_name = "holygit".clone()
+    s.branch = "main".clone()
+    s.ahead = 1u64
+    s.behind = 0u64
+    s.commits = holygit.fixture_commits()
+    s.worktrees = holygit.fixture_worktrees()
+    s.glyph_mode = mode.clone()
+    s
+}
+
+priv fn dump(app: tui.TestApp<holygit.Msg>) -> str {
+    let out = "".clone()
+    for r in 0..24u64 {
+        std.text.push(mut out, app.row(r))
+        std.text.push_byte(mut out, '\n')
+    }
+    out
+}
+
+test "write unicode and nf side-by-side snapshots at 140" {
+    provide { std.sys.SystemFs } {
+        std.sys.Fs.make_dir_all("snapshots")?
+        for mode in ["unicode".clone(), "nf".clone()] {
+            let app = tui.TestApp.new<holygit.Msg>(140u16, 24u16)
+            app.tick(1_766_500_100_000_000_000u64)
+            app.draw { mut v => holygit.shell.draw(state_for(mode.clone()), mut v) }
+            let text = dump(app)
+            if mode == "nf" {
+                assert text.contains("\u{F418}")
+                assert text.contains(holygit.graph_render.nf_cap_left())
+            } else {
+                assert !text.contains("\u{F418}")
+            }
+            std.sys.write_text("snapshots/glyphs-${mode}-140.txt", text)?
+        }
+    }
+}

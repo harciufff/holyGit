@@ -19,6 +19,7 @@ pub struct GlyphSet {
     pub current_branch: str,
     pub local_branch: str,
     pub ascii: bool,
+    pub has_caps: bool,
 }
 
 pub fn GlyphSet.unicode() -> GlyphSet {
@@ -33,6 +34,7 @@ pub fn GlyphSet.unicode() -> GlyphSet {
         current_branch: "◉ ".clone(),
         local_branch: "◇ ".clone(),
         ascii: false,
+        has_caps: false,
     }
 }
 
@@ -48,6 +50,7 @@ pub fn GlyphSet.ascii_set() -> GlyphSet {
         current_branch: "HEAD -> ".clone(),
         local_branch: "".clone(),
         ascii: true,
+        has_caps: false,
     }
 }
 
@@ -58,9 +61,26 @@ pub fn GlyphSet.heavy() -> GlyphSet {
         lines: " ┃┃┃━┛┓┫━┗┏┣━┻┳╋".clone(),
         depart_right: g.depart_right.clone(), depart_left: g.depart_left.clone(),
         ellipsis: g.ellipsis.clone(), current_branch: g.current_branch.clone(),
-        local_branch: g.local_branch.clone(), ascii: false,
+        local_branch: g.local_branch.clone(), ascii: false, has_caps: false,
     }
 }
+
+/// Nerd Font icon set: geometry stays identical to unicode; icons/caps only.
+pub fn GlyphSet.nf() -> GlyphSet {
+    let g = GlyphSet.unicode()
+    GlyphSet {
+        node: g.node.clone(), merge_node: g.merge_node.clone(), line_node: g.line_node.clone(),
+        lines: g.lines.clone(), depart_right: g.depart_right.clone(), depart_left: g.depart_left.clone(),
+        ellipsis: g.ellipsis.clone(),
+        current_branch: "\u{F418} ".clone(),
+        local_branch: "\u{F418} ".clone(),
+        ascii: false,
+        has_caps: true,
+    }
+}
+
+pub fn nf_cap_left() -> str { "\u{E0B6}".clone() }
+pub fn nf_cap_right() -> str { "\u{E0B4}".clone() }
 
 pub fn GlyphSet.for_lane(g: GlyphSet, directions: u64) -> str {
     // lines is ASCII for byte indexing except the Unicode box glyphs are 3 bytes each;

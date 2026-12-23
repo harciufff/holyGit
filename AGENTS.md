@@ -330,3 +330,10 @@ theme choice, Windows support, plugin system, telemetry, accounts.
 - `view_graph.blood` is wiring only; old graph.blood renderer removed.
 - ASCII fallback and Powerline label caps are cut; glyphs are unicode box/geometry
   or ASCII only.
+
+## Glyph sets
+
+- `--glyphs=unicode` (default, safe), `--glyphs=nf` (Nerd Font: Powerline pill caps
+  U+E0B6/U+E0B4, git-branch icon U+F418; dots stay ●/○), `--glyphs=ascii`.
+- Env auto-detect when flag absent: `HOLYGIT_GLYPHS=nf` or non-empty `NERD_FONT`.
+- Worktree marker stays ASCII `wt`. `--lanes=heavy` opts into heavy lane lines.
