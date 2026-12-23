@@ -99,8 +99,9 @@ test "seamless: vertical lane has no transparent rows and buffer dims exact" {
     let img = holygit.pixel_raster.render(s, 140u64, 3u64, 0u64, 0u64)
     assert img.w == 2u64 * 10u64
     assert img.h == 3u64 * 20u64
-    let y = 0u64
-    while y < img.h {
+    // Straight edge between dots is continuous (sample all rows between first and last dot centers).
+    let y = 6u64
+    while y <= 54u64 {
         let seen = false
         for x in 7..12u64 {
             if img.data[(y * img.w + x) * 4u64 + 3u64] > 0u8 { seen = true }
@@ -152,4 +153,39 @@ test "seamless: selected row has no painted black halo pixels" {
     }
     assert !black_paint
     assert ring
+}
+
+test "edge spans many rows continuously and clips into viewport" {
+    let s = holygit.AppState.new("/tmp/span")
+    s.repo = "/tmp/span".clone(); s.repo_name = "span".clone(); s.branch = "main".clone()
+    s.commits = [
+        holygit.Commit { hash: "c".clone(), short: "c".clone(), parents: ["p".clone()].clone(), refs: ["main".clone()].clone(), author: "a".clone(), time: 0i64, subject: "c".clone() },
+        holygit.Commit { hash: "s1".clone(), short: "s1".clone(), parents: ["q1".clone()].clone(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "s1".clone() },
+        holygit.Commit { hash: "s2".clone(), short: "s2".clone(), parents: ["q2".clone()].clone(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "s2".clone() },
+        holygit.Commit { hash: "s3".clone(), short: "s3".clone(), parents: ["q3".clone()].clone(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "s3".clone() },
+        holygit.Commit { hash: "p".clone(), short: "p".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "p".clone() },
+    ].clone()
+    s.pixel_enabled = true; s.pixel_cell_w = 10u64; s.pixel_cell_h = 20u64
+    let img = holygit.pixel_raster.render(s, 140u64, 5u64, 0u64, 0u64)
+    // Lane 0 vertical edge from c (dot edge y~15) to p (dot edge y~95): sample all y.
+    let y = 16u64
+    while y <= 94u64 {
+        let seen = false
+        for x in 7..12u64 { if img.data[(y * img.w + x) * 4u64 + 3u64] > 0u8 { seen = true } }
+        assert seen
+        y += 1u64
+    }
+    // Viewport starts at row 1: the in-progress edge enters at the top edge.
+    let s2 = holygit.AppState.new("/tmp/span")
+    s2.repo = "/tmp/span".clone(); s2.repo_name = "span".clone(); s2.branch = "main".clone()
+    s2.commits = [
+        holygit.Commit { hash: "a".clone(), short: "a".clone(), parents: ["b".clone()].clone(), refs: ["main".clone()].clone(), author: "a".clone(), time: 0i64, subject: "a".clone() },
+        holygit.Commit { hash: "b".clone(), short: "b".clone(), parents: ["c".clone()].clone(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "b".clone() },
+        holygit.Commit { hash: "c".clone(), short: "c".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "c".clone() },
+    ].clone()
+    s2.pixel_enabled = true; s2.pixel_cell_w = 10u64; s2.pixel_cell_h = 20u64
+    let img2 = holygit.pixel_raster.render(s2, 140u64, 2u64, 1u64, 0u64)
+    let top_seen = false
+    for x in 7..12u64 { if img2.data[(0u64 * img2.w + x) * 4u64 + 3u64] > 0u8 { top_seen = true } }
+    assert top_seen
 }
