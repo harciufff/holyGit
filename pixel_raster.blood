@@ -1,0 +1,253 @@
+/// Pure Blood RGBA rasterizer for the pixel graph gutter (2x supersampled anti-aliasing).
+namespace holygit.pixel_raster
+
+pub struct PixelImage {
+    pub w: u64,
+    pub h: u64,
+    pub data: Vec<u8>,
+}
+
+/// Branch slot RGB palette, identical to graph_render.slot_color.
+pub fn slot_rgb(slot: u64) -> (u8, u8, u8) {
+    match slot % 12u64 {
+        0 => (122u8, 162u8, 247u8),
+        1 => (247u8, 118u8, 142u8),
+        2 => (158u8, 206u8, 106u8),
+        3 => (224u8, 175u8, 104u8),
+        4 => (187u8, 154u8, 247u8),
+        5 => (125u8, 207u8, 255u8),
+        6 => (255u8, 138u8, 101u8),
+        7 => (112u8, 214u8, 190u8),
+        8 => (232u8, 148u8, 224u8),
+        9 => (196u8, 205u8, 112u8),
+        10 => (255u8, 176u8, 140u8),
+        _ => (160u8, 176u8, 214u8),
+    }
+}
+
+priv fn put_px(mut buf: Vec<u8>, w: u64, h: u64, x: i64, y: i64, c: (u8, u8, u8)) {
+    if x < 0i64 || y < 0i64 { return }
+    let xu = x.to_u64()
+    let yu = y.to_u64()
+    if xu >= w || yu >= h { return }
+    let idx = (yu * w + xu) * 4u64
+    buf[idx] = c.0
+    buf[idx + 1u64] = c.1
+    buf[idx + 2u64] = c.2
+    buf[idx + 3u64] = 255u8
+}
+
+/// Filled circle in supersample pixel coordinates.
+pub fn circle_filled(mut buf: Vec<u8>, w: u64, h: u64, cx: f64, cy: f64, r: f64, c: (u8, u8, u8)) {
+    let x0 = (cx - r).floor().to_i64()
+    let x1 = (cx + r).ceil().to_i64()
+    let y0 = (cy - r).floor().to_i64()
+    let y1 = (cy + r).ceil().to_i64()
+    let r2 = r * r
+    let mut_y = y0
+    while mut_y <= y1 {
+        let mut_x = x0
+        while mut_x <= x1 {
+            let dx = mut_x.to_f64() + 0.5 - cx
+            let dy = mut_y.to_f64() + 0.5 - cy
+            if dx * dx + dy * dy <= r2 {
+                put_px(mut buf, w, h, mut_x, mut_y, c)
+            }
+            mut_x += 1i64
+        }
+        mut_y += 1i64
+    }
+}
+
+/// Hollow ring (stroke centred on radius r).
+pub fn ring(mut buf: Vec<u8>, w: u64, h: u64, cx: f64, cy: f64, r: f64, stroke: f64, c: (u8, u8, u8)) {
+    let outer = r + stroke * 0.5
+    let inner = if r > stroke * 0.5 { r - stroke * 0.5 } else { 0.0 }
+    let x0 = (cx - outer).floor().to_i64()
+    let x1 = (cx + outer).ceil().to_i64()
+    let y0 = (cy - outer).floor().to_i64()
+    let y1 = (cy + outer).ceil().to_i64()
+    let o2 = outer * outer
+    let i2 = inner * inner
+    let mut_y = y0
+    while mut_y <= y1 {
+        let mut_x = x0
+        while mut_x <= x1 {
+            let dx = mut_x.to_f64() + 0.5 - cx
+            let dy = mut_y.to_f64() + 0.5 - cy
+            let d2 = dx * dx + dy * dy
+            if d2 <= o2 && d2 >= i2 {
+                put_px(mut buf, w, h, mut_x, mut_y, c)
+            }
+            mut_x += 1i64
+        }
+        mut_y += 1i64
+    }
+}
+
+/// Thick line via dense disc stamps; coordinates in supersample pixels.
+pub fn line(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, thick: f64, c: (u8, u8, u8)) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let dist = (dx * dx + dy * dy).sqrt()
+    let steps = if dist < 1.0 { 1u64 } else { (dist * 2.0).ceil().to_u64() }
+    let r = thick * 0.5
+    let i = 0u64
+    while i <= steps {
+        let t = i.to_f64() / steps.to_f64()
+        circle_filled(mut buf, w, h, x0 + dx * t, y0 + dy * t, r, c)
+        i += 1u64
+    }
+}
+
+/// Cubic Bezier stroke (vertical control points chosen by caller).
+pub fn bezier(mut buf: Vec<u8>, w: u64, h: u64, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, thick: f64, c: (u8, u8, u8)) {
+    let approx = ((x3 - x0).abs() + (y3 - y0).abs()) * 2.0
+    let steps = if approx < 16.0 { 16u64 } else { approx.ceil().to_u64() }
+    let r = thick * 0.5
+    let i = 0u64
+    while i <= steps {
+        let t = i.to_f64() / steps.to_f64()
+        let u = 1.0 - t
+        let x = u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3
+        let y = u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3
+        circle_filled(mut buf, w, h, x, y, r, c)
+        i += 1u64
+    }
+}
+
+/// Downsample a 2x supersampled RGBA buffer to final size with straight-alpha averaging.
+pub fn downsample(ss: Vec<u8>, sw: u64, sh: u64, w: u64, h: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    let y = 0u64
+    while y < h {
+        let x = 0u64
+        while x < w {
+            let ar = 0u64
+            let ag = 0u64
+            let ab = 0u64
+            let aa = 0u64
+            let mut_dy = 0u64
+            while mut_dy < 2u64 {
+                let mut_dx = 0u64
+                while mut_dx < 2u64 {
+                    let sx = x * 2u64 + mut_dx
+                    let sy = y * 2u64 + mut_dy
+                    let idx = (sy * sw + sx) * 4u64
+                    let a = ss[idx + 3u64].to_u64()
+                    ar += ss[idx].to_u64() * a
+                    ag += ss[idx + 1u64].to_u64() * a
+                    ab += ss[idx + 2u64].to_u64() * a
+                    aa += a
+                    mut_dx += 1u64
+                }
+                mut_dy += 1u64
+            }
+            if aa == 0u64 {
+                out.push(0u8); out.push(0u8); out.push(0u8); out.push(0u8)
+            } else {
+                out.push((ar / aa).to_u8())
+                out.push((ag / aa).to_u8())
+                out.push((ab / aa).to_u8())
+                out.push((aa / 4u64).to_u8())
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+    out
+}
+
+priv fn lane_center(lane: u64, cell_w: u64) -> f64 {
+    (2u64 * lane + 1u64).to_f64() * 0.5 * cell_w.to_f64() * 2.0
+}
+
+/// Render the visible graph gutter as a straight-alpha RGBA image.
+pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, dirty_offset: u64) -> PixelImage {
+    let _ = width_cells
+    let rows_all = holygit.view_graph.filtered_rows(s)
+    let layouts = holygit.graph_core.layout(rows_all.clone(), s.branch.clone())
+    let mut_lane_cols = 1u64
+    for r in layouts { if r.lane_count > mut_lane_cols { mut_lane_cols = r.lane_count } }
+    let gutter_cols = mut_lane_cols * 2u64
+    let cell_w = if s.pixel_cell_w > 0u64 { s.pixel_cell_w } else { 10u64 }
+    let cell_h = if s.pixel_cell_h > 0u64 { s.pixel_cell_h } else { 20u64 }
+    let w = gutter_cols * cell_w
+    let h = body_rows * cell_h
+    let sw = w * 2u64
+    let sh = h * 2u64
+    let ss: Vec<u8> = Vec.with_capacity(sw * sh * 4u64)
+    for _ in 0..sw * sh * 4u64 { ss.push(0u8) }
+    let thick = 4.0f64 // 2 final px at 2x
+    let dot_r = 0.32f64 * cell_h.to_f64() * 2.0
+    let stroke = 4.0f64
+    let commit_avail = if body_rows > dirty_offset { body_rows - dirty_offset } else { 0u64 }
+    let end = if top + commit_avail < rows_all.len() { top + commit_avail } else { rows_all.len() }
+    let i = top
+    while i < end {
+        let row = layouts[i].clone()
+        let display_row = (i - top) + dirty_offset
+        let y_top = (display_row * cell_h).to_f64() * 2.0
+        let y_bot = ((display_row + 1u64) * cell_h).to_f64() * 2.0
+        let y_c = ((display_row * cell_h).to_f64() + cell_h.to_f64() * 0.5) * 2.0
+        let node_x = lane_center(row.lane, cell_w)
+        for e in row.edges {
+            let c = slot_rgb(e.color)
+            if e.kind == holygit.graph_core.EdgeKind.Through {
+                let x = lane_center(e.from_lane, cell_w)
+                line(mut ss, sw, sh, x, y_top, x, y_bot, thick, c)
+            } else if e.kind == holygit.graph_core.EdgeKind.Incoming {
+                let fx = lane_center(e.from_lane, cell_w)
+                if e.from_lane == row.lane {
+                    line(mut ss, sw, sh, node_x, y_top, node_x, y_c - dot_r, thick, c)
+                } else {
+                    let y0 = y_top
+                    let y3 = y_c - dot_r
+                    let cy1 = y0 + (y3 - y0) * 0.55f64
+                    let cy2 = y3 - (y3 - y0) * 0.55f64
+                    bezier(mut ss, sw, sh, fx, y0, fx, cy1, node_x, cy2, node_x, y3, thick, c)
+                }
+            } else {
+                let tx = lane_center(e.to_lane, cell_w)
+                if e.to_lane == row.lane {
+                    line(mut ss, sw, sh, node_x, y_c + dot_r, node_x, y_bot, thick, c)
+                } else {
+                    let y0 = y_c + dot_r
+                    let y3 = y_bot
+                    let cy1 = y0 + (y3 - y0) * 0.55f64
+                    let cy2 = y3 - (y3 - y0) * 0.55f64
+                    bezier(mut ss, sw, sh, node_x, y0, node_x, cy1, tx, cy2, tx, y3, thick, c)
+                }
+            }
+        }
+        let nc = slot_rgb(row.node_color)
+        let mut_out = 0u64
+        for e in row.edges { if e.kind == holygit.graph_core.EdgeKind.Outgoing { mut_out += 1u64 } }
+        if mut_out > 1u64 {
+            ring(mut ss, sw, sh, node_x, y_c, dot_r, stroke, nc)
+        } else {
+            circle_filled(mut ss, sw, sh, node_x, y_c, dot_r, nc)
+        }
+        if i == s.selected {
+            ring(mut ss, sw, sh, node_x, y_c, dot_r + 6.0, stroke, (240u8, 240u8, 250u8))
+        }
+        i += 1u64
+    }
+    PixelImage { w: w, h: h, data: downsample(ss, sw, sh, w, h) }
+}
+
+/// Centroid of non-transparent pixels (for dot-centering tests).
+pub fn centroid_x(img: PixelImage) -> f64 {
+    let sum_x = 0.0f64
+    let n = 0u64
+    for y in 0..img.h {
+        for x in 0..img.w {
+            let idx = (y * img.w + x) * 4u64
+            if img.data[idx + 3u64] > 32u8 {
+                sum_x += x.to_f64() + 0.5
+                n += 1u64
+            }
+        }
+    }
+    if n == 0u64 { 0.0 } else { sum_x / n.to_f64() }
+}

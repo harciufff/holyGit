@@ -1,0 +1,26 @@
+namespace holygit.pixel_raster_tests
+
+test "raster dot is centered and transparent outside" {
+    let ss: Vec<u8> = Vec.with_capacity(80u64 * 80u64 * 4u64)
+    for _ in 0..80u64 * 80u64 * 4u64 { ss.push(0u8) }
+    holygit.pixel_raster.circle_filled(mut ss, 80u64, 80u64, 40.0, 40.0, 12.0, (122u8, 162u8, 247u8))
+    let data = holygit.pixel_raster.downsample(ss, 80u64, 80u64, 40u64, 40u64)
+    let img = holygit.pixel_raster.PixelImage { w: 40u64, h: 40u64, data: data }
+    let cx = holygit.pixel_raster.centroid_x(img)
+    assert (cx - 20.0) < 1.0 && (20.0 - cx) < 1.0
+    // Corners stay transparent.
+    assert img.data[3u64] == 0u8
+}
+
+test "raster ring and line geometry" {
+    let ss: Vec<u8> = Vec.with_capacity(40u64 * 40u64 * 4u64)
+    for _ in 0..40u64 * 40u64 * 4u64 { ss.push(0u8) }
+    holygit.pixel_raster.ring(mut ss, 40u64, 40u64, 20.0, 20.0, 8.0, 4.0, (247u8, 118u8, 142u8))
+    // Center of a hollow ring stays transparent.
+    let center = (20u64 * 40u64 + 20u64) * 4u64
+    assert ss[center + 3u64] == 0u8
+    // Ring band is opaque.
+    let band = (20u64 * 40u64 + 28u64) * 4u64
+    assert ss[band + 3u64] == 255u8
+    assert holygit.pixel_raster.slot_rgb(0u64) == (122u8, 162u8, 247u8)
+}

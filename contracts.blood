@@ -206,6 +206,10 @@ pub struct AppState {
     pub lanes_heavy: bool = false,
     /// Glyph set: unicode (default), nf, or ascii (`--glyphs=`).
     pub glyph_mode: str = "unicode",
+    /// Pixel graph gutter active (Kitty graphics detected).
+    pub pixel_enabled: bool = false,
+    pub pixel_cell_w: u64 = 0,
+    pub pixel_cell_h: u64 = 0,
 }
 
 pub fn AppState.new(repo: str) -> AppState {
