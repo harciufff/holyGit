@@ -1,21 +1,654 @@
-/// Shell lane (Lane C, `lane/shell`): runtime, theme, status bar, keys, overlays, refresh. STUB.
+/// Shell lane (Lane C, `lane/shell`): runtime, theme, status bar, keys, overlays, refresh.
 namespace bloodline.shell
 
-pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
-    let _ = s
-    v.text("bloodline")
+// ---------------------------------------------------------------------------
+// Small pure helpers
+// ---------------------------------------------------------------------------
+
+/// Last path component of `path`, tolerating trailing slashes.
+priv fn basename(path: str) -> str {
+    let n = path.len()
+    let end = n
+    while end > 0 && path.byte(end - 1) == '/' {
+        end -= 1
+    }
+    let i = end
+    while i > 0 && path.byte(i - 1) != '/' {
+        i -= 1
+    }
+    if end > i { path[i..end].clone() } else { path.clone() }
 }
 
-pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
-    let _ = ev
-    if tui.matches_chord(tui.chord('q', 0), ev) {
-        s.quit = true
-        return .Quit
+/// First `n` bytes of `s`, safe when `s` is shorter.
+priv fn head(s: str, n: u64) -> str {
+    let m = if s.len() < n { s.len() } else { n }
+    s[0..m].clone()
+}
+
+priv fn b64_alphabet() -> str {
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+}
+
+priv fn push_b64(mut out: str, idx: u64) {
+    let alphabet = b64_alphabet()
+    std.text.push_byte(mut out, alphabet.byte(idx & 63u64))
+}
+
+/// Pure base64 encoder (standard alphabet, `=` padding). Exposed for tests.
+pub fn base64_encode(input: str) -> str {
+    let n = input.len()
+    let out = std.text.with_capacity(((n + 2) / 3) * 4)
+    let i = 0u64
+    while i + 3 <= n {
+        let b0 = input.byte(i).to_u64()
+        let b1 = input.byte(i + 1).to_u64()
+        let b2 = input.byte(i + 2).to_u64()
+        let v = (b0 << 16) | (b1 << 8) | b2
+        push_b64(mut out, (v >> 18) & 63)
+        push_b64(mut out, (v >> 12) & 63)
+        push_b64(mut out, (v >> 6) & 63)
+        push_b64(mut out, v & 63)
+        i += 3
+    }
+    let rem = n - i
+    if rem == 1 {
+        let v = input.byte(i).to_u64() << 16
+        push_b64(mut out, (v >> 18) & 63)
+        push_b64(mut out, (v >> 12) & 63)
+        std.text.push_byte(mut out, '=')
+        std.text.push_byte(mut out, '=')
+    } else if rem == 2 {
+        let b0 = input.byte(i).to_u64()
+        let b1 = input.byte(i + 1).to_u64()
+        let v = (b0 << 16) | (b1 << 8)
+        push_b64(mut out, (v >> 18) & 63)
+        push_b64(mut out, (v >> 12) & 63)
+        push_b64(mut out, (v >> 6) & 63)
+        std.text.push_byte(mut out, '=')
+    }
+    out
+}
+
+priv fn copy_osc52(hash: str) -> bool needs { std.sys.Stdio } {
+    let payload = "\x1b]52;c;${base64_encode(hash)}\x07"
+    try {
+        std.sys.Stdio.write_out(payload)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Visible commits (mirrors the graph view's filter semantics)
+// ---------------------------------------------------------------------------
+
+priv fn visible_count(s: bloodline.AppState) -> u64 {
+    if s.filter.len() == 0 { s.commits.len() } else { bloodline.filtered_commits(s).len() }
+}
+
+priv fn visible_commit(s: bloodline.AppState, idx: u64) -> Option<bloodline.Commit> {
+    if s.filter.len() == 0 {
+        if idx < s.commits.len() { return Option.Some(s.commits[idx].clone()) }
+        return Option.None
+    }
+    let list = bloodline.filtered_commits(s)
+    if idx < list.len() { Option.Some(list[idx].clone()) } else { Option.None }
+}
+
+priv fn visible_index_of(s: bloodline.AppState, hash: str) -> Option<u64> {
+    if hash.len() == 0 { return Option.None }
+    if s.filter.len() == 0 {
+        let n = s.commits.len()
+        for i in 0..n {
+            if s.commits[i].hash == hash { return Option.Some(i) }
+        }
+        return Option.None
+    }
+    let list = bloodline.filtered_commits(s)
+    let n = list.len()
+    for i in 0..n {
+        if list[i].hash == hash { return Option.Some(i) }
+    }
+    Option.None
+}
+
+priv fn clamp_selection(mut s: bloodline.AppState) {
+    let n = visible_count(s)
+    if n == 0 {
+        s.selected = 0
+    } else if s.selected >= n {
+        s.selected = n - 1
+    }
+}
+
+priv fn page_size(s: bloodline.AppState) -> u64 {
+    let p = s.page_rows / 2
+    if p == 0 { 1 } else { p }
+}
+
+// ---------------------------------------------------------------------------
+// Refresh
+// ---------------------------------------------------------------------------
+
+/// Reload repo data (commits, worktrees, repo info) into the state; never crashes.
+pub fn refresh(mut s: bloodline.AppState) {
+    let before_hash = match visible_commit(s, s.selected) {
+        Option.Some(c) => c.hash.clone(),
+        Option.None => "",
+    }
+
+    let repo_name_raw = basename(s.repo)
+    s.repo_name = repo_name_raw
+
+    let commits_err = ""
+    match bloodline.git.load_commits(s.repo) {
+        Result.Ok { value } => {
+            s.commits = move value
+        },
+        Result.Err { error } => {
+            commits_err = error
+        },
+    }
+
+    match bloodline.git.load_repo_info(s.repo) {
+        Result.Ok { value } => {
+            s.branch = value.branch
+            s.ahead = value.ahead
+            s.behind = value.behind
+        },
+        Result.Err { error } => {
+            if commits_err.len() == 0 && s.commits.len() > 0 {
+                commits_err = error
+            }
+        },
+    }
+
+    match bloodline.git.load_worktrees(s.repo) {
+        Result.Ok { value } => {
+            s.worktrees = move value
+        },
+        Result.Err { error } => {
+            if commits_err.len() == 0 && s.commits.len() > 0 {
+                commits_err = error
+            }
+        },
+    }
+
+    // Worktree selection stays in range.
+    if s.worktrees.len() == 0 {
+        s.wt_selected = 0
+    } else if s.wt_selected >= s.worktrees.len() {
+        s.wt_selected = s.worktrees.len() - 1
+    }
+
+    // Selection stability by hash.
+    match visible_index_of(s, before_hash) {
+        Option.Some(idx) => { s.selected = idx },
+        Option.None => clamp_selection(mut s),
+    }
+
+    // main vs master for the shell's filter display.
+    let has_main = false
+    for w in s.worktrees {
+        if w.branch == "main" { has_main = true }
+    }
+    if !has_main && s.branch == "main" {
+        has_main = true
+    }
+    s.main_branch = if has_main { "main" } else { "master" }
+
+    // Skip noisy errors for an empty repo (no commits yet).
+    if commits_err.len() > 0 && (s.commits.len() > 0 || commits_err.len() > 0) {
+        s.status = commits_err
+        s.status_error = true
+    } else if commits_err.len() == 0 {
+        if s.status_error {
+            s.status = ""
+            s.status_error = false
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Key handling
+// ---------------------------------------------------------------------------
+
+priv fn key_of(ev: terminal.Event) -> Option<(u32, u8)> {
+    if ev is terminal.Event.Key { code, mods, kind, .. } {
+        if kind == terminal.KEY_RELEASE { return Option.None }
+        return Option.Some((code, mods))
+    }
+    Option.None
+}
+
+priv fn typed_code(ev: terminal.Event) -> Option<u32> {
+    match key_of(ev) {
+        Option.Some((code, mods)) => {
+            if (mods & (terminal.MOD_CTRL | terminal.MOD_ALT)) != 0 { return Option.None }
+            if code >= 32u32 && code < 57344u32 && code != 127u32 { return Option.Some(code) }
+            Option.None
+        },
+        Option.None => Option.None,
+    }
+}
+
+priv fn open_help(mut s: bloodline.AppState) -> tui.Action {
+    s.overlay = bloodline.Overlay.Help
+    .Redraw
+}
+
+priv fn on_confirm_revert(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+    if tui.matches_chord(tui.chord('y', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        let hash = s.diff_hash.clone()
+        let result = bloodline.view_diff.perform_revert(s.repo, hash)
+        match result {
+            Result.Ok { value } => {
+                s.last_action = s.diff_hash.clone()
+                s.status = if value.len() > 0 { value } else { "Reverted ${head(s.diff_hash, 7)}" }
+                s.status_error = false
+            },
+            Result.Err { error } => {
+                s.status = error
+                s.status_error = true
+            },
+        }
+        s.overlay = bloodline.Overlay.None
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('n', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.overlay = bloodline.Overlay.None
+        return .Redraw
     }
     .None
 }
 
-/// Reload repo data (commits, worktrees, repo info) into the state; never crashes.
-pub fn refresh(mut s: bloodline.AppState) {
+priv fn on_search_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        s.filter = s.search.clone()
+        s.overlay = bloodline.Overlay.None
+        s.selected = 0
+        s.graph_top = 0
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.overlay = bloodline.Overlay.None
+        s.search = ""
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_BACKSPACE, 0), ev) {
+        if s.search.len() > 0 {
+            s.search = s.search[0..s.search.len() - 1].clone()
+        }
+        return .Redraw
+    }
+    match typed_code(ev) {
+        Option.Some(code) => {
+            std.text.push(mut s.search, std.text.from_scalar(code))
+            .Redraw
+        },
+        Option.None => .None,
+    }
+}
+
+priv fn on_help_key(s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
     let _ = s
+    if tui.matches_chord(tui.chord('?', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        return .Redraw
+    }
+    .None
+}
+
+priv fn do_copy(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Stdio } {
+    match visible_commit(s, s.selected) {
+        Option.Some(c) => {
+            let ok = copy_osc52(c.hash)
+            if ok {
+                s.status = "Copied hash"
+                s.status_error = false
+            } else {
+                s.status = "Clipboard write failed"
+                s.status_error = true
+            }
+            .Redraw
+        },
+        Option.None => .None,
+    }
+}
+
+priv fn do_undo(mut s: bloodline.AppState) -> tui.Action {
+    if s.last_action.len() == 0 {
+        s.status = "Nothing to undo"
+        s.status_error = false
+        return .Redraw
+    }
+    let hash = s.last_action.clone()
+    let result = bloodline.view_diff.perform_undo(s.repo, hash)
+    match result {
+        Result.Ok { value } => {
+            s.last_action = ""
+            s.status = if value.len() > 0 { value } else { "Undid last action" }
+            s.status_error = false
+        },
+        Result.Err { error } => {
+            s.status = error
+            s.status_error = true
+        },
+    }
+    .Redraw
+}
+
+priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio } {
+    if tui.matches_chord(tui.chord('q', 0), ev) {
+        s.quit = true
+        return .Quit
+    }
+    if tui.matches_chord(tui.chord('j', 0), ev) {
+        let n = visible_count(s)
+        if n > 0 && s.selected + 1 < n { s.selected += 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('k', 0), ev) {
+        if s.selected > 0 { s.selected -= 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('g', 0), ev) {
+        s.selected = 0
+        s.graph_top = 0
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('G', 0), ev) {
+        let n = visible_count(s)
+        s.selected = if n == 0 { 0 } else { n - 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+        let n = visible_count(s)
+        let page = page_size(s)
+        if n > 0 {
+            let target = s.selected + page
+            s.selected = if target >= n { n - 1 } else { target }
+        }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('u', terminal.MOD_CTRL), ev) {
+        let page = page_size(s)
+        if s.selected > page { s.selected -= page } else { s.selected = 0 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
+        s.view = bloodline.View.Worktrees
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('?', 0), ev) {
+        return open_help(mut s)
+    }
+    if tui.matches_chord(tui.chord('/', 0), ev) {
+        s.overlay = bloodline.Overlay.Search
+        s.search = ""
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('y', 0), ev) {
+        return do_copy(mut s)
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        match visible_commit(s, s.selected) {
+            Option.Some(c) => {
+                let result = bloodline.git.load_diff(s.repo, c.hash)
+                match result {
+                    Result.Ok { value } => {
+                        s.diff = move value
+                        s.diff_hash = c.hash.clone()
+                        s.diff_subject = c.subject.clone()
+                        s.diff_scroll = 0
+                        s.view = bloodline.View.Diff
+                        s.status_error = false
+                    },
+                    Result.Err { error } => {
+                        s.status = error
+                        s.status_error = true
+                    },
+                }
+                return .Redraw
+            },
+            Option.None => return .None,
+        }
+    }
+    if tui.matches_chord(tui.chord('r', 0), ev) {
+        match visible_commit(s, s.selected) {
+            Option.Some(c) => {
+                if c.parents.len() > 1 {
+                    s.status = "Merge commits cannot be reverted in the MVP (needs -m 1)"
+                    s.status_error = true
+                    return .Redraw
+                }
+                s.diff_hash = c.hash.clone()
+                s.diff_subject = c.subject.clone()
+                s.overlay = bloodline.Overlay.ConfirmRevert
+                return .Redraw
+            },
+            Option.None => return .None,
+        }
+    }
+    if tui.matches_chord(tui.chord('u', 0), ev) {
+        return do_undo(mut s)
+    }
+    if tui.matches_chord(tui.chord('R', 0), ev) {
+        refresh(mut s)
+        return .Redraw
+    }
+    .None
+}
+
+priv fn on_worktrees_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+    if tui.matches_chord(tui.chord('q', 0), ev) {
+        s.quit = true
+        return .Quit
+    }
+    let n = s.worktrees.len()
+    if tui.matches_chord(tui.chord('j', 0), ev) {
+        if n > 0 && s.wt_selected + 1 < n { s.wt_selected += 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('k', 0), ev) {
+        if s.wt_selected > 0 { s.wt_selected -= 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('g', 0), ev) {
+        s.wt_selected = 0
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('G', 0), ev) {
+        s.wt_selected = if n == 0 { 0 } else { n - 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.filter = ""
+        s.selected = 0
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        if s.wt_selected < n {
+            let wt = s.worktrees[s.wt_selected]
+            s.filter = wt.branch.clone()
+            s.view = bloodline.View.Graph
+            s.selected = 0
+            s.graph_top = 0
+            return .Redraw
+        }
+        return .None
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
+        s.view = bloodline.View.Graph
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('?', 0), ev) {
+        return open_help(mut s)
+    }
+    .None
+}
+
+priv fn on_diff_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+    if tui.matches_chord(tui.chord('q', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.view = bloodline.View.Graph
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('j', 0), ev) {
+        s.diff_scroll += 1
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('k', 0), ev) {
+        if s.diff_scroll > 0 { s.diff_scroll -= 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('d', terminal.MOD_CTRL), ev) {
+        s.diff_scroll += page_size(s)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('u', terminal.MOD_CTRL), ev) {
+        let page = page_size(s)
+        if s.diff_scroll > page { s.diff_scroll -= page } else { s.diff_scroll = 0 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('g', 0), ev) {
+        s.diff_scroll = 0
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('G', 0), ev) {
+        let n = s.diff.lines.len()
+        s.diff_scroll = if n > 0 { n - 1 } else { 0 }
+        return .Redraw
+    }
+    .None
+}
+
+pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio } {
+    // Ctrl-C always quits.
+    if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        s.quit = true
+        return .Quit
+    }
+
+    // Overlays take precedence over the active view.
+    if s.overlay == bloodline.Overlay.Help {
+        if tui.matches_chord(tui.chord('?', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+            s.overlay = bloodline.Overlay.None
+            return .Redraw
+        }
+        return .None
+    }
+    if s.overlay == bloodline.Overlay.Search {
+        return on_search_key(mut s, ev)
+    }
+    if s.overlay == bloodline.Overlay.ConfirmRevert {
+        return on_confirm_revert(mut s, ev)
+    }
+
+    match s.view {
+        bloodline.View.Graph => on_graph_key(mut s, ev),
+        bloodline.View.Worktrees => on_worktrees_key(mut s, ev),
+        bloodline.View.Diff => on_diff_key(mut s, ev),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+fn status_line(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let base = v.theme()
+    let th = bloodline.Theme.from_tui(base)
+    let vw = v.width()
+    let repo_name = if s.repo_name.len() > 0 { s.repo_name.clone() } else { s.repo.clone() }
+    let branch = if s.branch.len() > 0 { s.branch.clone() } else { "-".clone() }
+    v.row_keyed("status", width: .Fill, height: .fixed(1), gap: 1, background: base.raised, padding: .x(1)) { v =>
+        v.text(repo_name, foreground: th.accent, bold: true)
+        v.text(branch, foreground: th.fg, bold: true)
+        v.text("↑${s.ahead} ↓${s.behind}", foreground: th.dim, dim: true)
+        if s.filter.len() > 0 {
+            v.text("filter: ${s.filter}", foreground: th.yellow)
+        }
+        if s.status.len() > 0 {
+            v.text(s.status, foreground: if s.status_error { th.red } else { th.green })
+        }
+        v.spacer(.Fill, .fixed(1))
+        if vw >= 68u16 {
+            v.text("? help  Tab views  q quit", foreground: th.dim, dim: true)
+        }
+    }
+}
+
+priv fn help_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let _ = s
+    let vw = v.width()
+    let vh = v.height()
+    let w = if vw < 58u16 { vw } else { 58u16 }
+    let h0 = 17u16
+    let h = if vh < h0 { vh } else { h0 }
+    tui.kit.modal(mut v, "help", "Bloodline keys", width: .fixed(w), height: .fixed(h)) { v =>
+        v.text("j / k       move selection", foreground: .{})
+        v.text("g / G       top / bottom")
+        v.text("Ctrl-d/u    half page")
+        v.text("/           search subjects and hashes")
+        v.text("Enter       open diff")
+        v.text("r           revert selected commit")
+        v.text("u           undo last Bloodline action")
+        v.text("y           copy full hash")
+        v.text("Tab         graph <-> worktrees")
+        v.text("R           refresh")
+        v.text("q           quit")
+        v.text("? / Esc     close help", dim: true)
+    }
+}
+
+priv fn search_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let vw = v.width()
+    let vh = v.height()
+    let w = if vw < 52u16 { vw } else { 52u16 }
+    let h = if vh < 6u16 { vh } else { 6u16 }
+    tui.kit.modal(mut v, "search", "Search commits", width: .fixed(w), height: .fixed(h)) { v =>
+        v.text("> ${s.search}")
+        v.text("Enter apply   Esc cancel", dim: true)
+    }
+}
+
+priv fn confirm_overlay(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let base = v.theme()
+    let th = bloodline.Theme.from_tui(base)
+    let vw = v.width()
+    let vh = v.height()
+    let cmd = bloodline.view_diff.revert_command(s.diff_hash)
+    let want_w = cmd.len() + 6u64
+    let w0 = if want_w > 72u64 { 72u16 } else { want_w.to_u16() }
+    let w = if vw < w0 { vw } else { w0 }
+    let h0 = 9u16
+    let h = if vh < h0 { vh } else { h0 }
+    tui.kit.modal(mut v, "confirm-revert", "Confirm revert", width: .fixed(w), height: .fixed(h)) { v =>
+        v.text("Revert ${head(s.diff_hash, 7)}: ${s.diff_subject}", foreground: th.dim)
+        v.text(cmd, foreground: th.yellow, wrap: true)
+        v.text("This runs git revert --no-edit against the repo.", foreground: th.dim, dim: true)
+        v.text("y confirm   n cancel", foreground: th.fg, bold: true)
+    }
+}
+
+pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
+    let base = v.theme()
+    let _ = base
+    v.col_keyed("root", width: .Fill, height: .Fill) { v =>
+        v.col_keyed("body", width: .Fill, height: .Fill) { v =>
+            match s.view {
+                bloodline.View.Graph => bloodline.view_graph.draw(s, mut v),
+                bloodline.View.Worktrees => bloodline.view_worktrees.draw(s, mut v),
+                bloodline.View.Diff => bloodline.view_diff.draw(s, mut v),
+            }
+        }
+        status_line(s, mut v)
+        if s.overlay == bloodline.Overlay.Help {
+            help_overlay(s, mut v)
+        } else if s.overlay == bloodline.Overlay.Search {
+            search_overlay(s, mut v)
+        } else if s.overlay == bloodline.Overlay.ConfirmRevert {
+            confirm_overlay(s, mut v)
+        }
+    }
 }

@@ -1,0 +1,167 @@
+/// Headless tests for the shell lane: status bar, overlays, keys, search, revert modal.
+namespace bloodline.shell
+
+priv fn mk_state() -> bloodline.AppState {
+    let s = bloodline.AppState.new("/tmp/bloodline-fixture")
+    s.repo_name = "bloodline-fixture"
+    s.branch = "main"
+    s.ahead = 1
+    s.behind = 0
+    s.commits = bloodline.fixture_commits()
+    s.worktrees = bloodline.fixture_worktrees()
+    s
+}
+
+priv fn key(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: 0u8, kind: terminal.KEY_PRESS, key: code, us_key: Option<u32>.None }
+}
+
+priv fn ctrl(code: u32) -> terminal.Event {
+    terminal.Event.Key { code, mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, key: code, us_key: Option<u32>.None }
+}
+
+test "shell graph draw shows status bar repo branch and ahead behind" {
+    let s = mk_state()
+    let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("bloodline-fixture")
+    assert app.contains("main")
+    assert app.contains("↑1 ↓0")
+}
+
+test "shell help overlay opens on question mark and closes" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('?')) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.Help
+        let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("Bloodline keys")
+        assert app.contains("revert")
+        assert app.contains("close help")
+        assert on_key(mut s, key('?')) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.None
+    }
+}
+
+test "shell search overlay types and applies filter" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('/')) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.Search
+        assert on_key(mut s, key('g')) == tui.Action.Redraw
+        assert on_key(mut s, key('r')) == tui.Action.Redraw
+        assert on_key(mut s, key('a')) == tui.Action.Redraw
+        assert on_key(mut s, key('p')) == tui.Action.Redraw
+        assert on_key(mut s, key('h')) == tui.Action.Redraw
+        assert s.search == "graph"
+        assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.None
+        assert s.filter == "graph"
+        assert s.selected == 0u64
+        let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("filter: graph")
+        // Esc in worktrees clears the filter.
+        assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
+        assert s.view == bloodline.View.Worktrees
+        assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
+        assert s.filter == ""
+    }
+}
+
+test "shell search backspace and escape cancel" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('/')) == tui.Action.Redraw
+        assert on_key(mut s, key('a')) == tui.Action.Redraw
+        assert on_key(mut s, key('b')) == tui.Action.Redraw
+        assert on_key(mut s, key(terminal.KEY_BACKSPACE)) == tui.Action.Redraw
+        assert s.search == "a"
+        assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.None
+        assert s.search == ""
+        assert s.filter == ""
+    }
+}
+
+test "shell confirm revert modal shows exact command and cancel closes" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('r')) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.ConfirmRevert
+        assert s.diff_hash == "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+        let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("git revert --no-edit a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2")
+        assert app.contains("y confirm")
+        assert app.contains("n cancel")
+        assert on_key(mut s, key('n')) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.None
+    }
+}
+
+test "shell revert on merge commit is refused with a clear message" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('j')) == tui.Action.Redraw
+        assert s.selected == 1u64
+        // b2c3... has two parents in the fixture.
+        assert on_key(mut s, key('r')) == tui.Action.Redraw
+        assert s.overlay == bloodline.Overlay.None
+        assert s.status_error
+        assert s.status.contains("Merge commits cannot be reverted")
+    }
+}
+
+test "shell navigation tab diff and quit keys" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('j')) == tui.Action.Redraw
+        assert s.selected == 1u64
+        assert on_key(mut s, key('k')) == tui.Action.Redraw
+        assert s.selected == 0u64
+        assert on_key(mut s, key('G')) == tui.Action.Redraw
+        assert s.selected == 4u64
+        assert on_key(mut s, key('g')) == tui.Action.Redraw
+        assert s.selected == 0u64
+        assert s.page_rows == 20u64
+        assert on_key(mut s, ctrl('d')) == tui.Action.Redraw
+        assert s.selected == 4u64
+        assert on_key(mut s, ctrl('u')) == tui.Action.Redraw
+        assert s.selected == 0u64
+        // Enter opens diff (stub returns an empty Ok diff).
+        assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
+        assert s.view == bloodline.View.Diff
+        assert on_key(mut s, key('q')) == tui.Action.Redraw
+        assert s.view == bloodline.View.Graph
+        assert !s.quit
+        assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
+        assert s.view == bloodline.View.Worktrees
+        assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
+        assert s.view == bloodline.View.Graph
+        assert on_key(mut s, key('q')) == tui.Action.Quit
+        assert s.quit
+    }
+}
+
+test "shell worktrees enter jumps to filtered graph" {
+    let s = mk_state()
+    s.view = bloodline.View.Worktrees
+    provide { std.sys.Stdio.Capture } {
+        assert on_key(mut s, key('j')) == tui.Action.Redraw
+        assert s.wt_selected == 1u64
+        assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
+        assert s.view == bloodline.View.Graph
+        assert s.filter == "lane/graph"
+        assert s.selected == 0u64
+    }
+}
+
+test "shell base64 helper matches reference vectors" {
+    assert base64_encode("") == ""
+    assert base64_encode("f") == "Zg=="
+    assert base64_encode("fo") == "Zm8="
+    assert base64_encode("foo") == "Zm9v"
+    assert base64_encode("foobar") == "Zm9vYmFy"
+}
