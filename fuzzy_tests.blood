@@ -1,0 +1,130 @@
+/// Tests for the pure fuzzy scorer and commit ranking.
+namespace holygit.fuzzy_tests
+
+priv fn mk(subject: str, author: str, hash: str, refs: Vec<str>) -> holygit.Commit {
+    holygit.Commit {
+        hash: hash.clone(),
+        short: if hash.len() > 7u64 { hash[0u64..7u64].clone() } else { hash.clone() },
+        parents: Vec.new(),
+        refs: refs.clone(),
+        author: author.clone(),
+        time: 0i64,
+        subject: subject.clone(),
+    }
+}
+
+priv fn subjects(list: Vec<holygit.Commit>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(list.len())
+    for c in list {
+        out.push(c.subject.clone())
+    }
+    out
+}
+
+test "fuzzy contiguous and boundary matches beat scattered ones" {
+    let a = mk("gc cache", "alice", "aaaaaaa1", Vec.new())
+    let b = mk("game changer", "bob", "bbbbbbb2", Vec.new())
+    let c = mk("magic carpet", "carol", "ccccccc3", Vec.new())
+    let input: Vec<holygit.Commit> = Vec.new()
+    input.push(c.clone())
+    input.push(b.clone())
+    input.push(a.clone())
+    let ranked = holygit.fuzzy.rank_commits("gc", input)
+    assert ranked.len() == 3u64
+    assert ranked[0].subject == "gc cache"
+    assert ranked[1].subject == "game changer"
+    assert ranked[2].subject == "magic carpet"
+}
+
+test "fuzzy is case insensitive" {
+    assert holygit.fuzzy.score("FEAT", "feat: add graph") > 0i64
+    assert holygit.fuzzy.score("Feat", "FEAT: Add Graph") > 0i64
+    assert holygit.fuzzy.matches("ADDG", "feat: add graph")
+    assert !holygit.fuzzy.matches("zzz", "feat: add graph")
+}
+
+test "fuzzy no match yields negative score and empty ranking" {
+    assert holygit.fuzzy.score("xyz", "feat: add graph") < 0i64
+    assert holygit.fuzzy.score("abcdef", "abc") < 0i64
+    let input: Vec<holygit.Commit> = Vec.new()
+    input.push(mk("feat: add graph", "alice", "aaaaaaa1", Vec.new()))
+    let ranked = holygit.fuzzy.rank_commits("xyz", input)
+    assert ranked.len() == 0u64
+}
+
+test "fuzzy empty query passes commits through unchanged" {
+    assert holygit.fuzzy.score("", "anything") == 0i64
+    assert holygit.fuzzy.matches("", "anything")
+    let input: Vec<holygit.Commit> = Vec.new()
+    input.push(mk("first", "alice", "aaaaaaa1", Vec.new()))
+    input.push(mk("second", "bob", "bbbbbbb2", Vec.new()))
+    input.push(mk("third", "carol", "ccccccc3", Vec.new()))
+    let ranked = holygit.fuzzy.rank_commits("", input)
+    let got = subjects(ranked)
+    assert got.len() == 3u64
+    assert got[0] == "first"
+    assert got[1] == "second"
+    assert got[2] == "third"
+}
+
+test "fuzzy matches hash prefixes" {
+    let input: Vec<holygit.Commit> = Vec.new()
+    input.push(mk("unrelated subject", "alice", "a1b2c3d4e5f6", Vec.new()))
+    input.push(mk("other subject", "bob", "deadbeef1234", Vec.new()))
+    let ranked = holygit.fuzzy.rank_commits("a1b2c3", input)
+    assert ranked.len() == 1u64
+    assert ranked[0].hash == "a1b2c3d4e5f6"
+}
+
+test "fuzzy matches author and ref names" {
+    let refs: Vec<str> = Vec.new()
+    refs.push("origin/feature/graph".clone())
+    let input: Vec<holygit.Commit> = Vec.new()
+    input.push(mk("nothing here", "harjeet", "aaaaaaa1", Vec.new()))
+    input.push(mk("another thing", "alice", "bbbbbbb2", refs))
+    let by_author = holygit.fuzzy.rank_commits("harjeet", input.clone())
+    assert by_author.len() == 1u64
+    assert by_author[0].hash == "aaaaaaa1"
+    let by_ref = holygit.fuzzy.rank_commits("feature/gr", input)
+    assert by_ref.len() == 1u64
+    assert by_ref[0].hash == "bbbbbbb2"
+}
+
+test "fuzzy highlight spans are valid sorted and merged" {
+    let spans = holygit.fuzzy.highlight_spans("feat", "feat: add graph")
+    assert spans.len() == 1u64
+    assert spans[0].0 == 0u64
+    assert spans[0].1 == 4u64
+
+    let scattered = holygit.fuzzy.highlight_spans("gc", "game changer")
+    assert scattered.len() == 2u64
+    let prev_end = 0u64
+    let k = 0u64
+    while k < scattered.len() {
+        let r = scattered[k]
+        assert r.0 < r.1
+        assert r.1 <= "game changer".len()
+        assert r.0 >= prev_end
+        prev_end = r.1
+        k = k + 1u64
+    }
+    let empty = holygit.fuzzy.highlight_spans("", "game changer")
+    assert empty.len() == 0u64
+    let none = holygit.fuzzy.highlight_spans("zzz", "game changer")
+    assert none.len() == 0u64
+}
+
+test "fuzzy ranking is deterministic and stable on ties" {
+    let input: Vec<holygit.Commit> = Vec.new()
+    input.push(mk("same subject", "alice", "aaaaaaa1", Vec.new()))
+    input.push(mk("same subject", "bob", "bbbbbbb2", Vec.new()))
+    input.push(mk("same subject", "carol", "ccccccc3", Vec.new()))
+    let r1 = holygit.fuzzy.rank_commits("same", input.clone())
+    let r2 = holygit.fuzzy.rank_commits("same", input)
+    let s1 = subjects(r1)
+    let s2 = subjects(r2)
+    assert s1.len() == 3u64
+    assert s1[0] == s2[0]
+    assert s1[1] == s2[1]
+    assert s1[2] == s2[2]
+}

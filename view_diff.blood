@@ -21,6 +21,226 @@ pub fn line_style_kind(line: str) -> u8 {
     5u8
 }
 
+/// Line index (0-based) within a diff below which added/removed lines get syntax highlighting.
+/// Kept small so even a huge diff draws in a bounded amount of work per frame.
+pub const HIGHLIGHT_LINE_CAP: u64 = 500u64
+
+/// Language id from a file path's extension. Unknown paths fall back to `0` (plain).
+pub fn lang_of_path(path: str) -> u8 {
+    let slash = 0u64
+    let dot = 0u64
+    let has_dot = false
+    let i = 0u64
+    while i < path.len() {
+        let b = path.byte(i)
+        if b == 47u8 {
+            slash = i + 1u64
+            has_dot = false
+        } else if b == 46u8 {
+            dot = i + 1u64
+            has_dot = true
+        }
+        i = i + 1u64
+    }
+    let _ = slash
+    if !has_dot || dot >= path.len() { return 0u8 }
+    let ext = std.text.lower(path[dot..path.len()])
+    if ext == "rs" { return 1u8 }
+    if ext == "blood" { return 2u8 }
+    if ext == "js" || ext == "jsx" || ext == "mjs" { return 3u8 }
+    if ext == "ts" || ext == "tsx" { return 4u8 }
+    if ext == "py" { return 5u8 }
+    if ext == "go" { return 6u8 }
+    if ext == "json" { return 7u8 }
+    if ext == "sh" || ext == "bash" || ext == "zsh" { return 8u8 }
+    if ext == "c" || ext == "h" { return 9u8 }
+    if ext == "cpp" || ext == "cc" || ext == "cxx" || ext == "hpp" || ext == "hh" { return 10u8 }
+    if ext == "md" || ext == "markdown" { return 11u8 }
+    0u8
+}
+
+priv fn has_line_comment(lang: u8) -> bool {
+    lang == 1u8 || lang == 2u8 || lang == 3u8 || lang == 4u8 || lang == 6u8 || lang == 9u8 || lang == 10u8
+}
+
+priv fn comment_starts(line: str, i: u64, lang: u8) -> bool {
+    if lang == 5u8 || lang == 8u8 {
+        return line.byte(i) == 35u8
+    }
+    if has_line_comment(lang) {
+        if i + 1u64 < line.len() && line.byte(i) == 47u8 && line.byte(i + 1u64) == 47u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+priv fn is_ident_char(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48u8 && b <= 57u8)
+}
+
+priv fn is_digit_byte(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+
+priv fn is_num_char(b: u8) -> bool {
+    is_digit_byte(b) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+        || b == 120u8 || b == 88u8 || b == 95u8 || b == 46u8
+}
+
+priv fn is_common_keyword(w: str) -> bool {
+    w == "if" || w == "else" || w == "for" || w == "while" || w == "return"
+        || w == "true" || w == "false" || w == "break" || w == "continue"
+}
+
+priv fn is_keyword(w: str, lang: u8) -> bool {
+    if lang == 1u8 {
+        return is_common_keyword(w) || w == "fn" || w == "let" || w == "mut" || w == "pub"
+            || w == "struct" || w == "enum" || w == "impl" || w == "trait" || w == "in"
+            || w == "loop" || w == "match" || w == "use" || w == "mod" || w == "crate"
+            || w == "self" || w == "super" || w == "const" || w == "static" || w == "type"
+            || w == "where" || w == "async" || w == "await" || w == "move" || w == "ref"
+            || w == "unsafe"
+    }
+    if lang == 2u8 {
+        return is_common_keyword(w) || w == "fn" || w == "let" || w == "pub" || w == "priv"
+            || w == "struct" || w == "enum" || w == "in" || w == "match" || w == "test"
+            || w == "assert" || w == "const" || w == "defer" || w == "try" || w == "catch"
+            || w == "impl" || w == "namespace" || w == "needs" || w == "provide" || w == "move"
+            || w == "type" || w == "use" || w == "as" || w == "is" || w == "extern"
+    }
+    if lang == 3u8 || lang == 4u8 {
+        return is_common_keyword(w) || w == "function" || w == "const" || w == "let"
+            || w == "var" || w == "class" || w == "extends" || w == "new" || w == "import"
+            || w == "export" || w == "from" || w == "default" || w == "async" || w == "await"
+            || w == "try" || w == "catch" || w == "finally" || w == "throw" || w == "typeof"
+            || w == "switch" || w == "case" || w == "null" || w == "undefined" || w == "interface"
+            || w == "type" || w == "implements" || w == "public" || w == "private" || w == "readonly"
+    }
+    if lang == 5u8 {
+        return w == "def" || w == "class" || w == "import" || w == "from" || w == "as"
+            || w == "if" || w == "elif" || w == "else" || w == "for" || w == "while"
+            || w == "in" || w == "return" || w == "lambda" || w == "with" || w == "try"
+            || w == "except" || w == "finally" || w == "raise" || w == "pass" || w == "break"
+            || w == "continue" || w == "and" || w == "or" || w == "not" || w == "is"
+            || w == "None" || w == "True" || w == "False" || w == "global" || w == "nonlocal"
+            || w == "yield" || w == "async" || w == "await"
+    }
+    if lang == 6u8 {
+        return w == "func" || w == "package" || w == "import" || w == "var" || w == "const"
+            || w == "type" || w == "struct" || w == "interface" || w == "if" || w == "else"
+            || w == "for" || w == "range" || w == "return" || w == "go" || w == "defer"
+            || w == "select" || w == "case" || w == "switch" || w == "break" || w == "continue"
+            || w == "map" || w == "chan" || w == "nil" || w == "true" || w == "false"
+    }
+    if lang == 7u8 {
+        return w == "true" || w == "false" || w == "null"
+    }
+    if lang == 8u8 {
+        return w == "if" || w == "then" || w == "else" || w == "elif" || w == "fi"
+            || w == "for" || w == "do" || w == "done" || w == "while" || w == "case"
+            || w == "esac" || w == "in" || w == "function" || w == "export" || w == "local"
+            || w == "return" || w == "true" || w == "false"
+    }
+    if lang == 9u8 {
+        return is_common_keyword(w) || w == "int" || w == "char" || w == "void" || w == "long"
+            || w == "short" || w == "float" || w == "double" || w == "unsigned" || w == "signed"
+            || w == "struct" || w == "union" || w == "enum" || w == "typedef" || w == "const"
+            || w == "static" || w == "extern" || w == "do" || w == "switch" || w == "case"
+            || w == "default" || w == "sizeof"
+    }
+    if lang == 10u8 {
+        return is_keyword(w, 9u8) || w == "class" || w == "namespace" || w == "public"
+            || w == "private" || w == "protected" || w == "template" || w == "typename"
+            || w == "using" || w == "virtual" || w == "override" || w == "new" || w == "delete"
+            || w == "nullptr" || w == "auto" || w == "constexpr"
+    }
+    false
+}
+
+/// Pure single-line tokenizer for diff syntax highlighting.
+/// Returns `(start, end, kind)` byte spans where kind is 0 plain, 1 keyword, 2 string,
+/// 3 comment, 4 number. Only non-plain tokens are emitted; sorted and non-overlapping.
+pub fn highlight_line(line: str, lang: u8) -> Vec<(u64, u64, u8)> {
+    let out: Vec<(u64, u64, u8)> = Vec.new()
+    if lang == 0u8 || line.len() == 0u64 { return out }
+    let n = line.len()
+    let i = 0u64
+    while i < n {
+        let b = line.byte(i)
+        if b == 32u8 || b == 9u8 || b == 13u8 {
+            i = i + 1u64
+            continue
+        }
+        if comment_starts(line, i, lang) {
+            out.push((i, n, 3u8))
+            i = n
+            break
+        }
+        if lang != 7u8 && (b == 34u8 || b == 39u8 || b == 96u8) {
+            let q = b
+            let j = i + 1u64
+            let done = false
+            while j < n && !done {
+                let c = line.byte(j)
+                if c == 92u8 && j + 1u64 < n {
+                    j = j + 2u64
+                } else if c == q {
+                    j = j + 1u64
+                    done = true
+                } else {
+                    j = j + 1u64
+                }
+            }
+            out.push((i, j, 2u8))
+            i = j
+            continue
+        }
+        if is_digit_byte(b) {
+            let j = i + 1u64
+            while j < n && is_num_char(line.byte(j)) {
+                j = j + 1u64
+            }
+            out.push((i, j, 4u8))
+            i = j
+            continue
+        }
+        if is_ident_start(b) {
+            let j = i + 1u64
+            while j < n && is_ident_char(line.byte(j)) {
+                j = j + 1u64
+            }
+            let w = line[i..j]
+            if is_keyword(w, lang) {
+                out.push((i, j, 1u8))
+            }
+            i = j
+            continue
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn token_style(kind: u8, base: tui.Color, th: holygit.Theme) -> tui.Style {
+    if kind == 1u8 { return tui.Style { foreground: th.accent, bold: true } }
+    if kind == 2u8 { return tui.Style { foreground: th.yellow } }
+    if kind == 3u8 { return tui.Style { foreground: th.dim, dim: true } }
+    if kind == 4u8 { return tui.Style { foreground: tui.Color.rgb(125u8, 207u8, 255u8) } }
+    tui.Style { foreground: base }
+}
+
+/// Best-effort file path carried by a `+++ b/path` diff header.
+priv fn header_path(line: str) -> str {
+    if !std.text.starts_with(line, "+++ ") { return "".clone() }
+    let raw = std.text.trim(line[4u64..line.len()])
+    if raw == "/dev/null" { return "".clone() }
+    if std.text.starts_with(raw, "b/") { return raw[2u64..raw.len()].clone() }
+    raw.clone()
+}
+
 priv fn short_hash(hash: str) -> str {
     if hash.len() > 7u64 { hash[0u64..7u64].clone() } else { hash.clone() }
 }
@@ -54,9 +274,18 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
             let end = start + body_rows
             let total = s.diff.lines.len()
             let stop = if end > total { total } else { end }
+            let lang = 0u8
+            let pre = 0u64
+            while pre < start && pre < total {
+                let hp = header_path(s.diff.lines[pre])
+                if hp.len() > 0u64 { lang = lang_of_path(hp) }
+                pre = pre + 1u64
+            }
             let i = start
             while i < stop {
                 let line = s.diff.lines[i]
+                let hp = header_path(line)
+                if hp.len() > 0u64 { lang = lang_of_path(hp) }
                 let kind = line_style_kind(line)
                 let fg = th.fg
                 let bold: bool = false
@@ -78,7 +307,28 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
                     },
                     _ => {},
                 }
-                v.text(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: bold, dim: dim)
+                if (kind == 2u8 || kind == 3u8) && lang != 0u8 && i < HIGHLIGHT_LINE_CAP {
+                    let spans = highlight_line(line, lang)
+                    if spans.len() == 0u64 {
+                        v.text(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: bold, dim: dim)
+                    } else {
+                        v.rich(width: .Fill, height: .fixed(1), cut: .Right, foreground: fg) { mut v =>
+                            let cur = 0u64
+                            for sp in spans {
+                                if sp.0 > cur {
+                                    v.span(line[cur..sp.0], tui.Style { foreground: fg })
+                                }
+                                v.span(line[sp.0..sp.1], token_style(sp.2, fg, th))
+                                cur = sp.1
+                            }
+                            if cur < line.len() {
+                                v.span(line[cur..line.len()], tui.Style { foreground: fg })
+                            }
+                        }
+                    }
+                } else {
+                    v.text(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: bold, dim: dim)
+                }
                 i = i + 1u64
             }
         }

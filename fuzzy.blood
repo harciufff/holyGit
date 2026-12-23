@@ -1,22 +1,302 @@
-/// Lane E: fuzzy search. STUB.
+/// Lane E: pure fuzzy search for the graph search overlay.
+///
+/// `pkg/fuzzy` exists in the Blood repo, but `package.blood` is coordinator-owned and
+/// currently lists only `tui` as a dependency, so this module implements a small,
+/// dependency-free subsequence scorer with boundary/contiguity bonuses instead.
 namespace holygit.fuzzy
+
+priv const NEG: i64 = -1000000000
+
+priv struct Align {
+    score: i64,
+    pos: Vec<u64>,
+}
+
+priv fn lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn is_alnum(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_lower(b: u8) -> bool { b >= 97u8 && b <= 122u8 }
+priv fn is_upper(b: u8) -> bool { b >= 65u8 && b <= 90u8 }
+
+/// Position bonus: start of text, after a separator, or a camelCase hump.
+priv fn boundary_bonus(text: str, i: u64) -> i64 {
+    if i == 0u64 { return 18i64 }
+    let prev = text.byte(i - 1u64)
+    let cur = text.byte(i)
+    if !is_alnum(prev) { return 18i64 }
+    if is_lower(prev) && is_upper(cur) { return 14i64 }
+    0i64
+}
+
+priv fn contains_ci(hay: str, needle: str) -> bool {
+    let hn = hay.len()
+    let nn = needle.len()
+    if nn == 0u64 { return true }
+    if nn > hn { return false }
+    let i = 0u64
+    while i + nn <= hn {
+        let k = 0u64
+        let ok = true
+        while k < nn {
+            if lower_byte(hay.byte(i + k)) != lower_byte(needle.byte(k)) {
+                ok = false
+                break
+            }
+            k = k + 1u64
+        }
+        if ok { return true }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Best-scoring subsequence alignment of `query` inside `text` (case-insensitive).
+priv fn align(query: str, text: str) -> Option<Align> {
+    let qn = query.len()
+    let n = text.len()
+    if qn == 0u64 {
+        return Option.Some(Align { score: 0i64, pos: Vec.new() })
+    }
+    if qn > n {
+        return Option.None
+    }
+    let cols = n + 1u64
+    let total = (qn + 1u64) * cols
+    let dp: Vec<i64> = Vec.with_capacity(total)
+    let parent: Vec<u64> = Vec.with_capacity(total)
+    let z = 0u64
+    while z < total {
+        dp.push(NEG)
+        parent.push(0u64)
+        z = z + 1u64
+    }
+
+    let j = 1u64
+    while j <= qn {
+        let qb = query.byte(j - 1u64)
+        let qlb = lower_byte(qb)
+        let best_prev = NEG
+        let best_k = 0u64
+        let i = 0u64
+        while i < n {
+            if j > 1u64 && i > 0u64 {
+                // Prefix max over previous-query row at positions <= i - 1.
+                let pv = dp[(j - 1u64) * cols + (i - 1u64)]
+                if pv > best_prev {
+                    best_prev = pv
+                    best_k = i - 1u64
+                }
+            }
+            if lower_byte(text.byte(i)) == qlb {
+                let base = 10i64
+                let bonus = boundary_bonus(text, i)
+                let case_pen = if text.byte(i) == qb { 0i64 } else { -1i64 }
+                if j == 1u64 {
+                    dp[cols + i] = base + bonus + case_pen
+                    parent[cols + i] = 0u64
+                } else {
+                    let val = NEG
+                    let pk = 0u64
+                    if best_prev > NEG / 2i64 {
+                        let gap = 0u64
+                        if i > best_k + 1u64 { gap = i - best_k - 1u64 }
+                        let cand = best_prev - (gap.to_i64() * 2i64)
+                        if cand > val {
+                            val = cand
+                            pk = best_k
+                        }
+                    }
+                    if i > 0u64 {
+                        let prev_exact = dp[(j - 1u64) * cols + (i - 1u64)]
+                        if prev_exact > NEG / 2i64 {
+                            let cand = prev_exact + 14i64
+                            if cand > val {
+                                val = cand
+                                pk = i - 1u64
+                            }
+                        }
+                    }
+                    if val > NEG / 2i64 {
+                        dp[j * cols + i] = val + base + bonus + case_pen
+                        parent[j * cols + i] = pk
+                    }
+                }
+            }
+            i = i + 1u64
+        }
+        j = j + 1u64
+    }
+
+    let best_i = 0u64
+    let best_score = NEG
+    let i = 0u64
+    while i < n {
+        let v = dp[qn * cols + i]
+        if v > best_score {
+            best_score = v
+            best_i = i
+        }
+        i = i + 1u64
+    }
+    if best_score <= NEG / 2i64 {
+        return Option.None
+    }
+
+    let pos: Vec<u64> = Vec.with_capacity(qn)
+    let cj = qn
+    let ci = best_i
+    while cj > 0u64 {
+        pos.push(ci)
+        if cj > 1u64 {
+            ci = parent[cj * cols + ci]
+        }
+        cj = cj - 1u64
+    }
+    // Reverse in place to byte order.
+    let lo = 0u64
+    let hi = pos.len()
+    while lo + 1u64 < hi {
+        hi = hi - 1u64
+        let tmp = pos[lo]
+        pos[lo] = pos[hi]
+        pos[hi] = tmp
+        lo = lo + 1u64
+    }
+
+    let total_score = best_score
+    if contains_ci(text, query) {
+        total_score = total_score + 60i64 + (qn.to_i64() * 3i64)
+    }
+    // Shorter text preference, bounded so a matched commit never goes negative.
+    total_score = total_score - (n.to_i64() / 4i64)
+    if total_score < 1i64 { total_score = 1i64 }
+    Option.Some(Align { score: total_score, pos: pos })
+}
 
 /// Match score; negative means no match. Higher is better.
 pub fn score(query: str, text: str) -> i64 {
-    let _ = query
-    let _ = text
-    -1
+    if query.len() == 0u64 { return 0i64 }
+    match align(query, text) {
+        Option.Some(a) => a.score,
+        Option.None => -1i64,
+    }
+}
+
+/// Whether `query` is a case-insensitive subsequence of `text`.
+pub fn matches(query: str, text: str) -> bool {
+    if query.len() == 0u64 { return true }
+    match align(query, text) {
+        Option.Some(_) => true,
+        Option.None => false,
+    }
+}
+
+/// Byte ranges `(start, end)` of the matched characters in `text`, sorted and non-overlapping.
+pub fn highlight_spans(query: str, text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = Vec.new()
+    if query.len() == 0u64 { return out }
+    match align(query, text) {
+        Option.None => out,
+        Option.Some(a) => {
+            if a.pos.len() == 0u64 { return out }
+            let start = a.pos[0]
+            let end = start + 1u64
+            let k = 1u64
+            while k < a.pos.len() {
+                let p = a.pos[k]
+                if p == end {
+                    end = p + 1u64
+                } else {
+                    out.push((start, end))
+                    start = p
+                    end = p + 1u64
+                }
+                k = k + 1u64
+            }
+            out.push((start, end))
+        },
+    }
+    out
+}
+
+fn clone_commit(c: holygit.Commit) -> holygit.Commit {
+    holygit.Commit {
+        hash: c.hash.clone(),
+        short: c.short.clone(),
+        parents: c.parents.clone(),
+        refs: c.refs.clone(),
+        author: c.author.clone(),
+        time: c.time,
+        subject: c.subject.clone(),
+    }
+}
+
+priv fn best_commit_score(query: str, c: holygit.Commit) -> i64 {
+    let best = score(query, c.subject)
+    let a = score(query, c.author)
+    if a > best { best = a }
+    let h = score(query, c.hash)
+    if h > best { best = h }
+    let sh = score(query, c.short)
+    if sh > best { best = sh }
+    for r in c.refs {
+        let rs = score(query, r)
+        if rs > best { best = rs }
+    }
+    best
 }
 
 /// Filter and rank commits by fuzzy match across subject, author, hash and refs.
+/// Stable: ties preserve the original input order.
 pub fn rank_commits(query: str, commits: Vec<holygit.Commit>) -> Vec<holygit.Commit> {
-    let _ = query
-    let out: Vec<holygit.Commit> = Vec.with_capacity(commits.len())
+    if query.len() == 0u64 {
+        let out: Vec<holygit.Commit> = Vec.with_capacity(commits.len())
+        for c in commits {
+            out.push(clone_commit(c))
+        }
+        return out
+    }
+    let n = commits.len()
+    let scores: Vec<i64> = Vec.with_capacity(n)
     for c in commits {
-        out.push(holygit.Commit {
-            hash: c.hash.clone(), short: c.short.clone(), parents: c.parents.clone(),
-            refs: c.refs.clone(), author: c.author.clone(), time: c.time, subject: c.subject.clone(),
-        })
+        scores.push(best_commit_score(query, c))
+    }
+    let out: Vec<holygit.Commit> = Vec.with_capacity(n)
+    if n == 0u64 { return out }
+    let used: Vec<u8> = Vec.with_capacity(n)
+    let z = 0u64
+    while z < n {
+        used.push(0u8)
+        z = z + 1u64
+    }
+    let pick = 0u64
+    while pick < n {
+        let bi = 0u64
+        let bs = NEG
+        let found = false
+        let j = 0u64
+        while j < n {
+            if used[j] == 0u8 && scores[j] >= 0i64 {
+                if !found || scores[j] > bs {
+                    bs = scores[j]
+                    bi = j
+                    found = true
+                }
+            }
+            j = j + 1u64
+        }
+        if !found {
+            pick = n
+        } else {
+            used[bi] = 1u8
+            out.push(clone_commit(commits[bi]))
+            pick = pick + 1u64
+        }
     }
     out
 }

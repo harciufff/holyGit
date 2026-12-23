@@ -223,3 +223,78 @@ test "view_diff perform_revert refuses merge commit and leaves repo usable" {
         assert log.stdout.trim() == "merge side"
     }
 }
+
+test "view_diff lang_of_path maps extensions and unknown fallback" {
+    assert holygit.view_diff.lang_of_path("src/main.rs") == 1u8
+    assert holygit.view_diff.lang_of_path("holygit.fuzzy.blood") == 2u8
+    assert holygit.view_diff.lang_of_path("web/app.js") == 3u8
+    assert holygit.view_diff.lang_of_path("web/app.ts") == 4u8
+    assert holygit.view_diff.lang_of_path("tools/run.py") == 5u8
+    assert holygit.view_diff.lang_of_path("cmd/main.go") == 6u8
+    assert holygit.view_diff.lang_of_path("package.json") == 7u8
+    assert holygit.view_diff.lang_of_path("scripts/build.sh") == 8u8
+    assert holygit.view_diff.lang_of_path("src/a.c") == 9u8
+    assert holygit.view_diff.lang_of_path("src/a.cpp") == 10u8
+    assert holygit.view_diff.lang_of_path("README.md") == 11u8
+    assert holygit.view_diff.lang_of_path("Makefile") == 0u8
+    assert holygit.view_diff.lang_of_path("archive.bin") == 0u8
+    assert holygit.view_diff.lang_of_path("") == 0u8
+}
+
+test "view_diff highlight_line finds keywords strings comments numbers" {
+    let kw = holygit.view_diff.highlight_line("let x = 42", 1u8)
+    assert kw.len() == 2u64
+    assert kw[0].0 == 0u64 && kw[0].1 == 3u64 && kw[0].2 == 1u8
+    assert kw[1].0 == 8u64 && kw[1].1 == 10u64 && kw[1].2 == 4u8
+
+    let s = holygit.view_diff.highlight_line("let s = \"hello world\"", 1u8)
+    let found_string = false
+    for sp in s {
+        if sp.2 == 2u8 {
+            assert sp.0 == 8u64
+            assert sp.1 == 21u64
+            found_string = true
+        }
+    }
+    assert found_string
+
+    let c = holygit.view_diff.highlight_line("let x = 1 // note", 1u8)
+    let found_comment = false
+    for sp in c {
+        if sp.2 == 3u8 {
+            assert sp.0 == 10u64
+            assert sp.1 == 17u64
+            found_comment = true
+        }
+    }
+    assert found_comment
+
+    let py = holygit.view_diff.highlight_line("def f():  # hi", 5u8)
+    let py_kw = false
+    let py_c = false
+    for sp in py {
+        if sp.2 == 1u8 { assert sp.0 == 0u64 && sp.1 == 3u64; py_kw = true }
+        if sp.2 == 3u8 { assert sp.0 == 10u64 && sp.1 == 14u64; py_c = true }
+    }
+    assert py_kw && py_c
+
+    let pl = holygit.view_diff.highlight_line("anything at all", 0u8)
+    assert pl.len() == 0u64
+}
+
+test "view_diff highlighted diff still renders added and removed text" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("diff --git a/src/x.rs b/src/x.rs")
+    lines.push("--- a/src/x.rs")
+    lines.push("+++ b/src/x.rs")
+    lines.push("@@ -1,2 +1,2 @@")
+    lines.push("-let old = 1; // gone")
+    lines.push("+let new = \"value\"; // added")
+    lines.push(" context line")
+    let s = fixture_state(lines, false)
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(80u16, 16u16)
+    app.draw() { mut v => holygit.view_diff.draw(s, mut v); }
+    assert app.contains("-let old = 1; // gone")
+    assert app.contains("+let new = \"value\"; // added")
+    assert app.contains("context line")
+}
