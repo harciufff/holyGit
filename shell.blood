@@ -132,7 +132,7 @@ priv fn page_size(s: bloodline.AppState) -> u64 {
 // ---------------------------------------------------------------------------
 
 /// Reload repo data (commits, worktrees, repo info) into the state; never crashes.
-pub fn refresh(mut s: bloodline.AppState) {
+pub fn refresh(mut s: bloodline.AppState) needs { std.sys.Process } {
     let before_hash = match visible_commit(s, s.selected) {
         Option.Some(c) => c.hash.clone(),
         Option.None => "",
@@ -238,7 +238,7 @@ priv fn open_help(mut s: bloodline.AppState) -> tui.Action {
     .Redraw
 }
 
-priv fn on_confirm_revert(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_confirm_revert(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
     if tui.matches_chord(tui.chord('y', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
         let hash = s.diff_hash.clone()
         let result = bloodline.view_diff.perform_revert(s.repo, hash)
@@ -316,7 +316,7 @@ priv fn do_copy(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Stdio }
     }
 }
 
-priv fn do_undo(mut s: bloodline.AppState) -> tui.Action {
+priv fn do_undo(mut s: bloodline.AppState) -> tui.Action needs { std.sys.Process } {
     if s.last_action.len() == 0 {
         s.status = "Nothing to undo"
         s.status_error = false
@@ -338,7 +338,7 @@ priv fn do_undo(mut s: bloodline.AppState) -> tui.Action {
     .Redraw
 }
 
-priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio } {
+priv fn on_graph_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
     if tui.matches_chord(tui.chord('q', 0), ev) {
         s.quit = true
         return .Quit
@@ -522,7 +522,7 @@ priv fn on_diff_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action
     .None
 }
 
-pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio } {
+pub fn on_key(mut s: bloodline.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
     // Ctrl-C always quits.
     if tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
         s.quit = true

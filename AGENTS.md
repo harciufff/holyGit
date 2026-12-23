@@ -85,7 +85,7 @@ accordingly:
 2. Set up Blood from https://github.com/anomalyco/blood and read its skill
    before the first line of code. Pin the Blood version the project uses and
    record it here when it changes:
-   - Pinned Blood version: _not set yet — set on first setup._
+   - Pinned Blood version: 0.0.20 (repo commit 78fbca7d3a2039fabeca2322023fe77c1a821568)._
 3. Known-good building blocks (verify against the pinned version, they may
    move): `pkg/tui` (retained-frame TUI toolkit, virtualized `VList`,
    canvas, command palette, headless `tui.TestApp`), `pkg/terminal` (input

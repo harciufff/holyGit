@@ -1,0 +1,117 @@
+/// Integration tests against a real throwaway repo under /tmp (never the maintainer's repos).
+namespace bloodline
+
+priv fn sh(cmd_line: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, cmd_line)
+    let out = provide { std.sys.SystemProcess } { std.sys.Process.run_status(cmd)? }
+    match out.status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        std.sys.Exit.Signal { .. } => false,
+        std.sys.Exit.Unknown => false,
+    }
+}
+
+priv fn fixture_repo(tag: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let dir = "/tmp/bloodline-int-${tag}"
+    let _ = sh("rm -rf $dir $dir-wt && mkdir -p $dir && cd $dir && git init -q -b main && git config user.email a@b.c && git config user.name Fixture && printf 'one\\n' > a.txt && git add a.txt && git commit -q -m 'docs: initial commit' && git checkout -q -b lane/a && printf 'a\\n' >> a.txt && git add -A && git commit -q -m 'feat: lane a | change' && git checkout -q main && printf 'm\\n' > m.txt && git add -A && git commit -q -m 'chore: main change' && git merge -q --no-ff lane/a -m 'feat: merge lane/a into main' && git worktree add -q -b lane/b $dir-wt main && printf 'dirty\\n' > $dir-wt/dirty.txt && printf 'dirty\\n' > $dir/dirty-main.txt")?
+    dir
+}
+
+test "integration real repo loads commits worktrees diff and repo info" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = fixture_repo("a")?
+        let commits = bloodline.git.load_commits(repo)
+        assert commits.is_ok()
+        match commits {
+            Result.Ok { value } => {
+                assert value.len() == 4u64
+                assert value[0].subject == "feat: merge lane/a into main"
+                assert value[0].parents.len() == 2u64
+                assert value[0].refs.contains("main")
+                // unicode, pipe and spaces survive the parser
+                let found = value[1].subject.contains("|")
+                assert found
+            },
+            Result.Err { .. } => assert false,
+        }
+        let wts = bloodline.git.load_worktrees(repo)
+        match wts {
+            Result.Ok { value } => {
+                assert value.len() == 2u64
+                assert value[0].is_main
+                assert value[0].unstaged >= 1u64 || value[0].untracked >= 1u64
+                assert value[1].branch == "lane/b"
+                assert value[1].untracked >= 1u64
+            },
+            Result.Err { .. } => assert false,
+        }
+        let info = bloodline.git.load_repo_info(repo)
+        match info {
+            Result.Ok { value } => {
+                assert value.branch == "main"
+            },
+            Result.Err { .. } => assert false,
+        }
+        let head_hash: str = match bloodline.git.load_commits(repo.clone()) {
+            Result.Ok { value } => value[0].hash.clone(),
+            Result.Err { .. } => "".clone(),
+        }
+        let diff = bloodline.git.load_diff(repo.clone(), head_hash)
+        match diff {
+            Result.Ok { value } => {
+                assert value.lines.len() > 0u64
+                assert !value.truncated
+            },
+            Result.Err { .. } => assert false,
+        }
+        // Shell refresh populates state from real data.
+        let s = bloodline.AppState.new(repo.clone())
+        bloodline.shell.refresh(mut s)
+        assert s.commits.len() == 4u64
+        assert s.worktrees.len() == 2u64
+        assert s.branch == "main"
+        // Rendering the real state draws the commits.
+        let app = tui.TestApp.new<bloodline.Msg>(100u16, 20u16)
+        app.draw { mut v => bloodline.shell.draw(s, mut v) }
+        assert app.contains("feat: merge lane/a into main")
+        assert app.contains("main")
+        // Revert + undo on the real repo: revert the "chore: main change" is blocked by merge? pick HEAD~0? Use lane/a commit revert is fine.
+        match bloodline.git.load_commits(repo) {
+            Result.Ok { value } => {
+                let target = value[0].hash.clone()
+                // HEAD is a merge commit: revert must be refused by perform_revert.
+                let refused = bloodline.view_diff.perform_revert(repo.clone(), target)
+                assert refused.is_err()
+            },
+            Result.Err { .. } => assert false,
+        }
+    }
+}
+
+test "integration revert and undo roundtrip on throwaway repo" {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        let repo = fixture_repo("b")?
+        // Add a normal commit to revert.
+        let _ = sh("cd $repo && printf 'x\\n' > x.txt && git add x.txt && git commit -q -m 'feat: revertme'")?
+        let commits = bloodline.git.load_commits(repo.clone())
+        match commits {
+            Result.Ok { value } => {
+                let head = value[0].hash.clone()
+                assert value[0].subject == "feat: revertme"
+                let reverted = bloodline.view_diff.perform_revert(repo.clone(), head)
+                assert reverted.is_ok()
+                match reverted {
+                    Result.Ok { value: revert_commit } => {
+                        assert revert_commit != head
+                        let undone = bloodline.view_diff.perform_undo(repo.clone(), revert_commit)
+                        assert undone.is_ok()
+                    },
+                    Result.Err { .. } => assert false,
+                }
+            },
+            Result.Err { .. } => assert false,
+        }
+    }
+}

@@ -31,7 +31,7 @@ test "shell graph draw shows status bar repo branch and ahead behind" {
 
 test "shell help overlay opens on question mark and closes" {
     let s = mk_state()
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('?')) == tui.Action.Redraw
         assert s.overlay == bloodline.Overlay.Help
         let app = tui.TestApp.new<bloodline.Msg>(80u16, 24u16)
@@ -46,7 +46,7 @@ test "shell help overlay opens on question mark and closes" {
 
 test "shell search overlay types and applies filter" {
     let s = mk_state()
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('/')) == tui.Action.Redraw
         assert s.overlay == bloodline.Overlay.Search
         assert on_key(mut s, key('g')) == tui.Action.Redraw
@@ -72,7 +72,7 @@ test "shell search overlay types and applies filter" {
 
 test "shell search backspace and escape cancel" {
     let s = mk_state()
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('/')) == tui.Action.Redraw
         assert on_key(mut s, key('a')) == tui.Action.Redraw
         assert on_key(mut s, key('b')) == tui.Action.Redraw
@@ -87,7 +87,7 @@ test "shell search backspace and escape cancel" {
 
 test "shell confirm revert modal shows exact command and cancel closes" {
     let s = mk_state()
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('r')) == tui.Action.Redraw
         assert s.overlay == bloodline.Overlay.ConfirmRevert
         assert s.diff_hash == "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
@@ -103,7 +103,7 @@ test "shell confirm revert modal shows exact command and cancel closes" {
 
 test "shell revert on merge commit is refused with a clear message" {
     let s = mk_state()
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('j')) == tui.Action.Redraw
         assert s.selected == 1u64
         // b2c3... has two parents in the fixture.
@@ -116,7 +116,7 @@ test "shell revert on merge commit is refused with a clear message" {
 
 test "shell navigation tab diff and quit keys" {
     let s = mk_state()
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('j')) == tui.Action.Redraw
         assert s.selected == 1u64
         assert on_key(mut s, key('k')) == tui.Action.Redraw
@@ -130,11 +130,15 @@ test "shell navigation tab diff and quit keys" {
         assert s.selected == 4u64
         assert on_key(mut s, ctrl('u')) == tui.Action.Redraw
         assert s.selected == 0u64
-        // Enter opens diff (stub returns an empty Ok diff).
+        // Enter on the fake (non-repo) path reports an error and stays in the graph.
         assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
-        assert s.view == bloodline.View.Diff
+        assert s.view == bloodline.View.Graph
+        assert s.status_error
+        // Diff view: q returns to the graph with selection intact.
+        s.view = bloodline.View.Diff
         assert on_key(mut s, key('q')) == tui.Action.Redraw
         assert s.view == bloodline.View.Graph
+        assert s.selected == 0u64
         assert !s.quit
         assert on_key(mut s, key(terminal.KEY_TAB)) == tui.Action.Redraw
         assert s.view == bloodline.View.Worktrees
@@ -148,7 +152,7 @@ test "shell navigation tab diff and quit keys" {
 test "shell worktrees enter jumps to filtered graph" {
     let s = mk_state()
     s.view = bloodline.View.Worktrees
-    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
         assert on_key(mut s, key('j')) == tui.Action.Redraw
         assert s.wt_selected == 1u64
         assert on_key(mut s, key(terminal.KEY_ENTER)) == tui.Action.Redraw
