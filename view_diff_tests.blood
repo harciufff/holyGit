@@ -1,0 +1,225 @@
+/// Tests for the diff view and revert/undo safety lane.
+namespace bloodline.view_diff_tests
+
+priv fn test_git(repo: str, args: Vec<str>) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, repo.clone())
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn head_of(repo: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let out = test_git(repo, ["rev-parse", "HEAD"])?
+    out.stdout.trim()
+}
+
+priv fn init_repo(repo: str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let _ = test_git(repo, ["init", "-b", "main"])?
+    let _ = test_git(repo, ["config", "user.email", "diff@test.invalid"])?
+    let _ = test_git(repo, ["config", "user.name", "Bloodline Test"])?
+    let _ = test_git(repo, ["config", "commit.gpgsign", "false"])?
+}
+
+priv fn write_file(repo: str, name: str, data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = repo.clone()
+    path.push("/")
+    path.push(name)
+    let _ = std.sys.Fs.write_atomic(path, data)?
+}
+
+priv fn fixture_state(lines: Vec<str>, truncated: bool) -> bloodline.AppState {
+    let s = bloodline.AppState.new(".")
+    s.diff_subject = "feat: add thing".clone()
+    s.diff_hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2".clone()
+    s.diff = bloodline.DiffData { lines: lines.clone(), truncated: truncated }
+    s
+}
+
+test "view_diff revert_command is exact" {
+    assert bloodline.view_diff.revert_command("abc123def") == "git revert --no-edit abc123def"
+    assert bloodline.view_diff.revert_command("a1b2c3d") == "git revert --no-edit a1b2c3d"
+}
+
+test "view_diff line_style_kind classifies diff lines" {
+    assert bloodline.view_diff.line_style_kind("diff --git a/x b/x") == 0u8
+    assert bloodline.view_diff.line_style_kind("index 123..456 100644") == 0u8
+    assert bloodline.view_diff.line_style_kind("--- a/x") == 0u8
+    assert bloodline.view_diff.line_style_kind("+++ b/x") == 0u8
+    assert bloodline.view_diff.line_style_kind("new file mode 100644") == 0u8
+    assert bloodline.view_diff.line_style_kind("deleted file mode 100644") == 0u8
+    assert bloodline.view_diff.line_style_kind("@@ -1,2 +1,2 @@") == 1u8
+    assert bloodline.view_diff.line_style_kind("+added line") == 2u8
+    assert bloodline.view_diff.line_style_kind("-removed line") == 3u8
+    assert bloodline.view_diff.line_style_kind("\\ No newline at end of file") == 4u8
+    assert bloodline.view_diff.line_style_kind(" context") == 5u8
+    assert bloodline.view_diff.line_style_kind("") == 5u8
+}
+
+test "view_diff draw renders title, added and removed lines" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("diff --git a/a.txt b/a.txt")
+    lines.push("index 111..222 100644")
+    lines.push("--- a/a.txt")
+    lines.push("+++ b/a.txt")
+    lines.push("@@ -1,2 +1,2 @@")
+    lines.push("-old line")
+    lines.push("+new line")
+    lines.push(" context line")
+    lines.push("\\ No newline at end of file")
+    let s = fixture_state(lines, false)
+    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 16u16)
+    app.draw() { mut v => bloodline.view_diff.draw(s, mut v); }
+    assert app.contains("feat: add thing")
+    assert app.contains("a1b2c3d")
+    assert app.contains("-old line")
+    assert app.contains("+new line")
+    assert app.contains("context line")
+}
+
+test "view_diff draw shows truncation notice and empty calm message" {
+    let lines: Vec<str> = Vec.new()
+    lines.push("+kept")
+    let trunc = fixture_state(lines, true)
+    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 8u16)
+    app.draw() { mut v => bloodline.view_diff.draw(trunc, mut v); }
+    assert app.contains("diff truncated")
+    assert app.contains("+kept")
+
+    let empty = fixture_state(Vec.new(), false)
+    let app2: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 8u16)
+    app2.draw() { mut v => bloodline.view_diff.draw(empty, mut v); }
+    assert app2.contains("No diff")
+}
+
+test "view_diff draw scrolls visible rows by s.diff_scroll" {
+    let lines: Vec<str> = Vec.new()
+    for i in 0u64..20u64 {
+        let line = "plain-row-"
+        line.push_u64(i)
+        lines.push(line.clone())
+    }
+    let top = fixture_state(lines.clone(), false)
+    let app: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 8u16)
+    app.draw() { mut v => bloodline.view_diff.draw(top, mut v); }
+    assert app.contains("plain-row-0")
+    assert !app.contains("plain-row-10")
+
+    let scrolled = fixture_state(lines, false)
+    scrolled.diff_scroll = 5u64
+    let app2: tui.TestApp<bloodline.Msg> = tui.TestApp.new<bloodline.Msg>(80u16, 8u16)
+    app2.draw() { mut v => bloodline.view_diff.draw(scrolled, mut v); }
+    assert app2.contains("plain-row-5")
+    assert !app2.contains("plain-row-0")
+}
+
+test "view_diff rejects invalid hashes before spawning git" {
+    provide { std.sys.SystemProcess } {
+        let bad1 = bloodline.view_diff.perform_revert("/tmp", "-9fceb02")
+        match bad1 {
+            Result.Ok(_) => assert false,
+            Result.Err(err) => assert err.contains("invalid"),
+        }
+        let bad2 = bloodline.view_diff.perform_revert("/tmp", "not-a-hash")
+        match bad2 {
+            Result.Ok(_) => assert false,
+            Result.Err(err) => assert err.contains("invalid"),
+        }
+        let bad3 = bloodline.view_diff.perform_revert("/tmp", "")
+        match bad3 {
+            Result.Ok(_) => assert false,
+            Result.Err(err) => assert err.contains("invalid"),
+        }
+    }
+}
+
+test "view_diff perform_revert and perform_undo on a throwaway repo" {
+    provide { std.sys.SystemProcess, std.os.Libc, std.sys.SystemFs } {
+        let repo = std.os.temp_dir("/tmp", "bloodline_diff_revert")?
+        defer { let _ = (try std.os.remove_all(repo.clone())).ok() }
+        init_repo(repo)?
+        write_file(repo, "a.txt", "one\n")?
+        let _ = test_git(repo, ["add", "a.txt"])?
+        let _ = test_git(repo, ["commit", "-m", "first"])?
+        let h1 = head_of(repo)?
+        write_file(repo, "a.txt", "two\n")?
+        let _ = test_git(repo, ["add", "a.txt"])?
+        let _ = test_git(repo, ["commit", "-m", "second"])?
+        let h2 = head_of(repo)?
+        assert h1 != h2
+
+        let reverted = bloodline.view_diff.perform_revert(repo, h2)
+        let new_head = match reverted {
+            Result.Ok(value) => value,
+            Result.Err(err) => {
+                assert false
+                err
+            },
+        }
+        assert new_head != h2 && new_head != h1
+        let after_revert = head_of(repo)?
+        assert after_revert == new_head
+        let subject = test_git(repo, ["log", "-1", "--pretty=%s"])?
+        assert subject.stdout.trim().starts_with("Revert")
+        let content = test_git(repo, ["show", "HEAD:a.txt"])?
+        assert content.stdout.trim() == "one"
+
+        let undone = bloodline.view_diff.perform_undo(repo, new_head)
+        match undone {
+            Result.Ok(msg) => {
+                let want = "Undid revert "
+                want.push(new_head[0u64..7u64])
+                assert msg == want
+            },
+            Result.Err(err) => {
+                assert false
+                let _ = err
+            },
+        }
+        let final_head = head_of(repo)?
+        assert final_head != new_head
+        let final_content = test_git(repo, ["show", "HEAD:a.txt"])?
+        assert final_content.stdout.trim() == "two"
+        let status = test_git(repo, ["status", "--porcelain"])?
+        assert status.stdout.trim().len() == 0u64
+    }
+}
+
+test "view_diff perform_revert refuses merge commit and leaves repo usable" {
+    provide { std.sys.SystemProcess, std.os.Libc, std.sys.SystemFs } {
+        let repo = std.os.temp_dir("/tmp", "bloodline_diff_merge")?
+        defer { let _ = (try std.os.remove_all(repo.clone())).ok() }
+        init_repo(repo)?
+        write_file(repo, "base.txt", "base\n")?
+        let _ = test_git(repo, ["add", "base.txt"])?
+        let _ = test_git(repo, ["commit", "-m", "base"])?
+        let _ = test_git(repo, ["checkout", "-b", "side"])?
+        write_file(repo, "side.txt", "side\n")?
+        let _ = test_git(repo, ["add", "side.txt"])?
+        let _ = test_git(repo, ["commit", "-m", "side change"])?
+        let _ = test_git(repo, ["checkout", "main"])?
+        write_file(repo, "main.txt", "main\n")?
+        let _ = test_git(repo, ["add", "main.txt"])?
+        let _ = test_git(repo, ["commit", "-m", "main change"])?
+        let _ = test_git(repo, ["merge", "--no-ff", "side", "-m", "merge side"])?
+        let merge_hash = head_of(repo)?
+
+        let res = bloodline.view_diff.perform_revert(repo, merge_hash)
+        match res {
+            Result.Ok(_) => assert false,
+            Result.Err(err) => {
+                assert err.len() > 0u64
+                assert err.contains("merge")
+            },
+        }
+        let _ = test_git(repo, ["revert", "--abort"])?
+        let status = test_git(repo, ["status", "--porcelain"])?
+        assert status.stdout.trim().len() == 0u64
+        let after = head_of(repo)?
+        assert after == merge_hash
+        let log = test_git(repo, ["log", "-1", "--pretty=%s"])?
+        assert log.stdout.trim() == "merge side"
+    }
+}

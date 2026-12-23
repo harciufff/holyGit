@@ -1,26 +1,183 @@
-/// Diff + safety lane (Lane E, `lane/diff`). STUB, owned by lane/diff.
+/// Diff + safety lane (Lane E, `lane/diff`). Full-screen diff view and revert/undo safety.
 namespace bloodline.view_diff
 
+priv fn is_header_line(line: str) -> bool {
+    std.text.starts_with(line, "diff --git")
+        || std.text.starts_with(line, "index ")
+        || std.text.starts_with(line, "---")
+        || std.text.starts_with(line, "+++")
+        || std.text.starts_with(line, "new file")
+        || std.text.starts_with(line, "deleted file")
+}
+
+/// Classification for a raw `git show` diff line:
+/// 0 header, 1 hunk, 2 add, 3 del, 4 dim meta, 5 plain.
+pub fn line_style_kind(line: str) -> u8 {
+    if is_header_line(line) { return 0u8 }
+    if std.text.starts_with(line, "@@") { return 1u8 }
+    if std.text.starts_with(line, "\\ No newline") { return 4u8 }
+    if std.text.starts_with(line, "+") { return 2u8 }
+    if std.text.starts_with(line, "-") { return 3u8 }
+    5u8
+}
+
+priv fn short_hash(hash: str) -> str {
+    if hash.len() > 7u64 { hash[0u64..7u64].clone() } else { hash.clone() }
+}
+
 pub fn draw(s: bloodline.AppState, mut v: tui.View<bloodline.Msg>) {
-    let _ = s
-    v.text("diff view stub")
+    let th: bloodline.Theme = bloodline.Theme.from_tui(v.theme())
+    let rows = v.height()
+    let body_rows: u64 = if rows > 2u16 { (rows - 2u16).to_u64() } else { 0u64 }
+
+    let title = "diff  ".clone()
+    if s.diff_subject.len() > 0 {
+        title.push(s.diff_subject)
+    } else {
+        title.push("(no subject)")
+    }
+    if s.diff_hash.len() > 0 {
+        title.push("  ")
+        title.push(short_hash(s.diff_hash))
+    }
+    if s.diff.truncated {
+        title.push("  [diff truncated]")
+    }
+
+    v.col(width: .Fill, height: .Fill) { v =>
+        v.text(title, width: .Fill, height: .fixed(1), cut: .Right, foreground: th.dim, dim: true)
+
+        if s.diff.lines.len() == 0 {
+            v.text("No diff", width: .Fill, height: .fixed(1), cut: .Right, foreground: th.dim, dim: true)
+        } else {
+            let start = s.diff_scroll
+            let end = start + body_rows
+            let total = s.diff.lines.len()
+            let stop = if end > total { total } else { end }
+            let i = start
+            while i < stop {
+                let line = s.diff.lines[i]
+                let kind = line_style_kind(line)
+                let fg = th.fg
+                let bold: bool = false
+                let dim: bool = false
+                match kind {
+                    0u8 => {
+                        fg = th.yellow
+                        bold = true
+                    },
+                    1u8 => {
+                        fg = th.accent
+                        bold = true
+                    },
+                    2u8 => fg = th.green,
+                    3u8 => fg = th.red,
+                    4u8 => {
+                        fg = th.dim
+                        dim = true
+                    },
+                    _ => {},
+                }
+                v.text(line, width: .Fill, height: .fixed(1), cut: .Right, foreground: fg, bold: bold, dim: dim)
+                i = i + 1u64
+            }
+        }
+    }
 }
 
 /// The exact command string shown in the revert confirmation modal.
 pub fn revert_command(hash: str) -> str {
-    let c = "git revert --no-edit ".clone(); c.push(hash); c
+    "git revert --no-edit ".clone().concat(hash)
 }
 
-/// Run `git revert --no-edit <hash>` in `repo`. Returns a status message.
-pub fn perform_revert(repo: str, hash: str) -> Result<str, str> {
-    let _ = repo
-    let _ = hash
-    Result.Err { error: "diff lane not implemented".clone() }
+priv fn valid_commit_hash(hash: str) -> bool {
+    let n = hash.len()
+    if n == 0u64 { return false }
+    if hash.byte(0u64) == 45u8 { return false }
+    for i in 0..n {
+        let b = hash.byte(i)
+        let is_digit = b >= 48u8 && b <= 57u8
+        let is_lower = b >= 97u8 && b <= 102u8
+        let is_upper = b >= 65u8 && b <= 70u8
+        if !is_digit && !is_lower && !is_upper { return false }
+    }
+    true
+}
+
+priv fn exit_ok(status: std.sys.Exit) -> bool {
+    match status {
+        std.sys.Exit.Code { code } => code == 0u8,
+        _ => false,
+    }
+}
+
+priv fn concise_error(out: std.sys.Output) -> str {
+    let msg = out.stderr.trim()
+    if msg.len() == 0u64 { msg = out.stdout.trim() }
+    if msg.len() == 0u64 { return "git revert failed".clone() }
+    msg.clone()
+}
+
+priv fn git_output(repo: str, args: Vec<str>) -> Result<std.sys.Output, str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, repo.clone())
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    try {
+        let out = provide { std.sys.SystemProcess } { std.sys.Process.run_status(cmd)? }
+        Result.Ok(out)
+    } catch {
+        std.sys.IoError { .. } => Result.Err("git could not be started".clone()),
+    }
+}
+
+/// Runs `git revert --no-edit <hash>`. Returns `None` on success or `Some(error)` on failure.
+priv fn git_revert(repo: str, hash: str) -> Option<str> needs { std.sys.Process } {
+    let args: Vec<str> = Vec.new()
+    args.push("revert".clone())
+    args.push("--no-edit".clone())
+    args.push(hash.clone())
+    match git_output(repo, args) {
+        Result.Ok(out) => {
+            if exit_ok(out.status) { Option.None } else { Option.Some(concise_error(out)) }
+        },
+        Result.Err(error) => Option.Some(error),
+    }
+}
+
+/// Run `git revert --no-edit <hash>` in `repo`. Returns the new full HEAD hash on success.
+pub fn perform_revert(repo: str, hash: str) -> Result<str, str> needs { std.sys.Process } {
+    if !valid_commit_hash(hash) {
+        return Result.Err("invalid commit hash".clone())
+    }
+    match git_revert(repo, hash) {
+        Option.Some(error) => return Result.Err(error),
+        Option.None => {},
+    }
+    let args: Vec<str> = Vec.new()
+    args.push("rev-parse".clone())
+    args.push("HEAD".clone())
+    match git_output(repo, args) {
+        Result.Ok(out) => {
+            if !exit_ok(out.status) { return Result.Err(concise_error(out)) }
+            Result.Ok(out.stdout.trim())
+        },
+        Result.Err(error) => Result.Err(error),
+    }
 }
 
 /// Undo Bloodline's own last revert by reverting the revert commit it produced.
-pub fn perform_undo(repo: str, hash: str) -> Result<str, str> {
-    let _ = repo
-    let _ = hash
-    Result.Err { error: "diff lane not implemented".clone() }
+pub fn perform_undo(repo: str, hash: str) -> Result<str, str> needs { std.sys.Process } {
+    if !valid_commit_hash(hash) {
+        return Result.Err("invalid commit hash".clone())
+    }
+    match git_revert(repo, hash) {
+        Option.Some(error) => return Result.Err(error),
+        Option.None => {},
+    }
+    let msg = "Undid revert ".clone()
+    msg.push(short_hash(hash))
+    Result.Ok(msg)
 }
