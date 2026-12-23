@@ -1,45 +1,469 @@
-/// Git lane (Lane A, `lane/git`): subprocess capture + pure parsers. STUB, owned by lane/git.
+/// Git lane (Lane A, `lane/git`): subprocess capture + pure parsers.
 namespace bloodline.git
 
+/// `git log` custom format used by `load_commits`.
+pub fn log_format() -> str { "%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e" }
+
 /// Run `git` in `repo` with `args`; returns stdout, or an error string.
-pub fn run_git(repo: str, args: Vec<str>) -> Result<str, str> {
-    let _ = repo
-    let _ = args
-    Result.Err { error: "git lane not implemented".clone() }
+pub fn run_git(repo: str, args: Vec<str>) -> Result<str, str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, repo.clone())
+    for a in args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    let out = try {
+        provide { std.sys.SystemProcess } { std.sys.Process.run_status(cmd)? }
+    } catch {
+        e => {
+            let msg: str = "could not run git: ".clone()
+            e.show(mut msg)
+            return Result.Err { error: msg }
+        },
+    }
+    match out.status {
+        std.sys.Exit.Code { code } => {
+            if code == 0 {
+                Result.Ok { value: out.stdout }
+            } else {
+                let err: str = std.text.trim(out.stderr)
+                if err.len() > 0 {
+                    Result.Err { error: err }
+                } else {
+                    let msg: str = "git exited with code ".clone()
+                    std.text.push_u64(mut msg, code.to_u64())
+                    Result.Err { error: msg }
+                }
+            }
+        },
+        std.sys.Exit.Signal { number } => {
+            let msg: str = "git killed by signal ".clone()
+            std.text.push_u64(mut msg, number.to_u64())
+            Result.Err { error: msg }
+        },
+        _ => Result.Err { error: "git exited with unknown status".clone() },
+    }
 }
 
-pub fn load_commits(repo: str) -> Result<Vec<bloodline.Commit>, str> {
-    let _ = repo
-    Result.Ok { value: Vec.new() }
-}
-
-pub fn load_worktrees(repo: str) -> Result<Vec<bloodline.WorktreeInfo>, str> {
-    let _ = repo
-    Result.Ok { value: Vec.new() }
-}
-
-pub fn load_repo_info(repo: str) -> Result<bloodline.RepoInfo, str> {
-    let _ = repo
-    Result.Ok { value: bloodline.RepoInfo { branch: "".clone(), ahead: 0, behind: 0 } }
-}
-
-pub fn load_diff(repo: str, hash: str) -> Result<bloodline.DiffData, str> {
-    let _ = repo
-    let _ = hash
-    Result.Ok { value: bloodline.DiffData { lines: Vec.new(), truncated: false } }
+/// Strip only CR/LF from both ends, preserving spaces in a commit subject.
+priv fn strip_crlf(s: str) -> str {
+    let start: u64 = 0
+    let end: u64 = s.len()
+    while start < end {
+        let b: u8 = std.text.byte(s, start)
+        if b == 10u8 || b == 13u8 {
+            start = start + 1u64
+        } else {
+            break
+        }
+    }
+    while end > start {
+        let b: u8 = std.text.byte(s, end - 1u64)
+        if b == 10u8 || b == 13u8 {
+            end = end - 1u64
+        } else {
+            break
+        }
+    }
+    if start == 0u64 && end == s.len() {
+        s.clone()
+    } else {
+        s[start..end].clone()
+    }
 }
 
 /// Parse `git log` output produced by `LOG_FORMAT`.
 pub fn parse_log(text: str) -> Vec<bloodline.Commit> {
-    let _ = text
-    Vec.new()
+    let out: Vec<bloodline.Commit> = Vec.new()
+    for raw_rec in text.split("\x1e") {
+        let rec: str = strip_crlf(raw_rec)
+        if std.text.trim(rec).len() == 0 {
+            continue
+        }
+        let fields: Vec<str> = rec.split("\x1f")
+        if fields.len() < 6 {
+            continue
+        }
+        let hash: str = fields[0].clone()
+        let short: str = if hash.len() > 7u64 { hash[0..7u64].clone() } else { hash.clone() }
+
+        let parents: Vec<str> = Vec.new()
+        let parent_field: str = std.text.trim(fields[1])
+        if parent_field.len() > 0 {
+            for p in parent_field.split(" ") {
+                let pt: str = std.text.trim(p)
+                if pt.len() > 0 {
+                    parents.push(pt)
+                }
+            }
+        }
+
+        let refs: Vec<str> = Vec.new()
+        let deco_field: str = fields[2]
+        if deco_field.len() > 0 {
+            for d in deco_field.split(",") {
+                let name: str = std.text.trim(d)
+                if name.starts_with("HEAD -> ") {
+                    name = std.text.trim(name[8..name.len()].clone())
+                } else if name.starts_with("tag: ") {
+                    name = std.text.trim(name[5..name.len()].clone())
+                }
+                if name.len() == 0 || name == "HEAD" {
+                    continue
+                }
+                refs.push(name)
+            }
+        }
+
+        let author: str = fields[3].clone()
+        let time: i64 = std.num.parse_i64(std.text.trim(fields[4])) ?? 0i64
+        let subject: str = if fields.len() > 6 {
+            std.text.join(fields.slice(5u64, fields.len()), "\x1f")
+        } else {
+            fields[5].clone()
+        }
+
+        out.push(bloodline.Commit {
+            hash: hash,
+            short: short,
+            parents: parents,
+            refs: refs,
+            author: author,
+            time: time,
+            subject: subject,
+        })
+    }
+    out
+}
+
+priv fn fresh_worktree(path: str) -> bloodline.WorktreeInfo {
+    bloodline.WorktreeInfo {
+        branch: "".clone(),
+        path: path.clone(),
+        is_main: false,
+        ahead: 0u64,
+        behind: 0u64,
+        staged: 0u64,
+        unstaged: 0u64,
+        untracked: 0u64,
+        last_subject: "".clone(),
+        last_time: 0i64,
+        detached: false,
+    }
 }
 
 /// Parse `git worktree list --porcelain` output.
 pub fn parse_worktrees(text: str) -> Vec<bloodline.WorktreeInfo> {
-    let _ = text
-    Vec.new()
+    let out: Vec<bloodline.WorktreeInfo> = Vec.new()
+    let cur: bloodline.WorktreeInfo = fresh_worktree("")
+    let has: bool = false
+    for line in text.lines() {
+        let t: str = std.text.trim(line)
+        if t.len() == 0 {
+            if has {
+                cur.is_main = out.len() == 0u64
+                out.push(cur)
+                cur = fresh_worktree("")
+                has = false
+            }
+            continue
+        }
+        if t.starts_with("worktree ") {
+            if has {
+                cur.is_main = out.len() == 0u64
+                out.push(cur)
+                cur = fresh_worktree("")
+            }
+            has = true
+            cur = fresh_worktree(t[9..t.len()].clone())
+            continue
+        }
+        if !has {
+            has = true
+            cur = fresh_worktree("")
+        }
+        if t.starts_with("branch ") {
+            let b: str = t[7..t.len()].clone()
+            if b.starts_with("refs/heads/") {
+                cur.branch = b[11..b.len()].clone()
+            } else {
+                cur.branch = b
+            }
+        } else if t == "detached" {
+            cur.detached = true
+            cur.branch = "(detached)".clone()
+        } else if t == "bare" {
+            cur.branch = "(bare)".clone()
+        } else if t.starts_with("prunable") {
+            // Leave the entry in place; path/branch may be missing.
+        }
+    }
+    if has {
+        cur.is_main = out.len() == 0u64
+        out.push(cur)
+    }
+    out
 }
 
-/// `git log` custom format used by `load_commits`.
-pub fn log_format() -> str { "%H%x1f%P%x1f%D%x1f%an%x1f%at%x1f%s%x1e" }
+priv fn is_empty_repo_error(err: str) -> bool {
+    if err.contains("does not have any commits") { return true }
+    if err.contains("unknown revision") { return true }
+    if err.contains("ambiguous argument 'HEAD'") { return true }
+    if err.contains("Needed a single revision") { return true }
+    false
+}
+
+/// Load and parse `git log --all --topo-order` for `repo`.
+pub fn load_commits(repo: str) -> Result<Vec<bloodline.Commit>, str> needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "log".clone(),
+        "--all".clone(),
+        "--topo-order".clone(),
+        "--format=${log_format()}",
+        "--no-color".clone(),
+    ]
+    match run_git(repo, args) {
+        Result.Ok { value } => Result.Ok { value: parse_log(value) },
+        Result.Err { error } => {
+            if is_empty_repo_error(error) {
+                Result.Ok { value: Vec.new() }
+            } else if std.text.trim(error).len() == 0 {
+                Result.Ok { value: Vec.new() }
+            } else {
+                Result.Err { error: error.clone() }
+            }
+        },
+    }
+}
+
+/// Resolve which local base branch exists: `main`, else `master`, else `main`.
+priv fn pick_base(repo: str) -> str needs { std.sys.Process } {
+    let main_args: Vec<str> = [
+        "rev-parse".clone(),
+        "--verify".clone(),
+        "--quiet".clone(),
+        "refs/heads/main".clone(),
+    ]
+    match run_git(repo, main_args) {
+        Result.Ok { value } => if std.text.trim(value).len() > 0 { return "main".clone() },
+        Result.Err { .. } => (),
+    }
+    let master_args: Vec<str> = [
+        "rev-parse".clone(),
+        "--verify".clone(),
+        "--quiet".clone(),
+        "refs/heads/master".clone(),
+    ]
+    match run_git(repo, master_args) {
+        Result.Ok { value } => if std.text.trim(value).len() > 0 { return "master".clone() },
+        Result.Err { .. } => (),
+    }
+    "main".clone()
+}
+
+/// Parse `--left-right --count <base>...HEAD`: left = behind, right = ahead.
+priv fn parse_ahead_behind(text: str) -> (u64, u64) {
+    let parts: Vec<str> = std.text.split_whitespace(text)
+    if parts.len() < 2u64 {
+        return (0u64, 0u64)
+    }
+    let behind: u64 = std.num.parse_u64(parts[0]) ?? 0u64
+    let ahead: u64 = std.num.parse_u64(parts[1]) ?? 0u64
+    (ahead, behind)
+}
+
+/// Load worktrees with ahead/behind, dirty counts, and last commit info.
+pub fn load_worktrees(repo: str) -> Result<Vec<bloodline.WorktreeInfo>, str> needs { std.sys.Process } {
+    let args: Vec<str> = [
+        "worktree".clone(),
+        "list".clone(),
+        "--porcelain".clone(),
+    ]
+    let text: str = match run_git(repo, args) {
+        Result.Ok { value } => value,
+        Result.Err { error } => return Result.Err { error: error.clone() },
+    }
+    let base: str = pick_base(repo)
+    let wts: Vec<bloodline.WorktreeInfo> = parse_worktrees(text)
+    let out: Vec<bloodline.WorktreeInfo> = Vec.with_capacity(wts.len())
+    for w in wts {
+        let wt = w.clone()
+        // ahead/behind vs base
+        let ab_args: Vec<str> = [
+            "rev-list".clone(),
+            "--left-right".clone(),
+            "--count".clone(),
+            "${base}...HEAD".clone(),
+        ]
+        match run_git(wt.path, ab_args) {
+            Result.Ok { value } => {
+                let (a, b) = parse_ahead_behind(value)
+                wt.ahead = a
+                wt.behind = b
+            },
+            Result.Err { .. } => (),
+        }
+        // dirty file counts from status --porcelain
+        let st_args: Vec<str> = [
+            "status".clone(),
+            "--porcelain".clone(),
+        ]
+        match run_git(wt.path, st_args) {
+            Result.Ok { value } => {
+                let staged: u64 = 0u64
+                let unstaged: u64 = 0u64
+                let untracked: u64 = 0u64
+                for line in value.lines() {
+                    if line.len() < 2u64 {
+                        continue
+                    }
+                    let x: u8 = std.text.byte(line, 0u64)
+                    let y: u8 = std.text.byte(line, 1u64)
+                    if x == 63u8 && y == 63u8 {
+                        untracked = untracked + 1u64
+                    } else {
+                        if x != 32u8 && x != 63u8 {
+                            staged = staged + 1u64
+                        }
+                        if y != 32u8 {
+                            unstaged = unstaged + 1u64
+                        }
+                    }
+                }
+                wt.staged = staged
+                wt.unstaged = unstaged
+                wt.untracked = untracked
+            },
+            Result.Err { .. } => (),
+        }
+        // last commit subject / timestamp
+        let subj_args: Vec<str> = [
+            "log".clone(),
+            "-1".clone(),
+            "--format=%s".clone(),
+        ]
+        match run_git(wt.path, subj_args) {
+            Result.Ok { value } => wt.last_subject = std.text.trim_end(value),
+            Result.Err { .. } => (),
+        }
+        let time_args: Vec<str> = [
+            "log".clone(),
+            "-1".clone(),
+            "--format=%at".clone(),
+        ]
+        match run_git(wt.path, time_args) {
+            Result.Ok { value } => {
+                wt.last_time = std.num.parse_i64(std.text.trim(value)) ?? 0i64
+            },
+            Result.Err { .. } => (),
+        }
+        out.push(wt)
+    }
+    Result.Ok { value: out }
+}
+
+/// Current branch/ahead/behind for the repo header.
+pub fn load_repo_info(repo: str) -> Result<bloodline.RepoInfo, str> needs { std.sys.Process } {
+    let br_args: Vec<str> = [
+        "rev-parse".clone(),
+        "--abbrev-ref".clone(),
+        "HEAD".clone(),
+    ]
+    let branch: str = match run_git(repo, br_args) {
+        Result.Ok { value } => std.text.trim(value),
+        Result.Err { error } => return Result.Err { error: error.clone() },
+    }
+    if branch == "HEAD" || branch.len() == 0 {
+        // Detached HEAD or an unborn branch: prefer the short hash, else the symbolic name.
+        let short_args: Vec<str> = [
+            "rev-parse".clone(),
+            "--short".clone(),
+            "HEAD".clone(),
+        ]
+        match run_git(repo, short_args) {
+            Result.Ok { value } => {
+                let s: str = std.text.trim(value)
+                if s.len() > 0 {
+                    branch = s
+                } else {
+                    branch = "(detached)".clone()
+                }
+            },
+            Result.Err { .. } => {
+                let sym_args: Vec<str> = [
+                    "symbolic-ref".clone(),
+                    "--short".clone(),
+                    "HEAD".clone(),
+                ]
+                match run_git(repo, sym_args) {
+                    Result.Ok { value } => {
+                        let s: str = std.text.trim(value)
+                        if s.len() > 0 {
+                            branch = s
+                        } else {
+                            branch = "(detached)".clone()
+                        }
+                    },
+                    Result.Err { .. } => branch = "(detached)".clone(),
+                }
+            },
+        }
+    }
+    let ahead: u64 = 0u64
+    let behind: u64 = 0u64
+    let up_args: Vec<str> = [
+        "rev-list".clone(),
+        "--left-right".clone(),
+        "--count".clone(),
+        "@{u}...HEAD".clone(),
+    ]
+    match run_git(repo, up_args) {
+        Result.Ok { value } => {
+            let (a, b) = parse_ahead_behind(value)
+            ahead = a
+            behind = b
+        },
+        Result.Err { .. } => (),
+    }
+    Result.Ok { value: bloodline.RepoInfo { branch: branch, ahead: ahead, behind: behind } }
+}
+
+priv fn is_hex(s: str) -> bool {
+    if s.len() == 0u64 || s.len() > 64u64 {
+        return false
+    }
+    for i in 0u64..s.len() {
+        let b: u8 = std.text.byte(s, i)
+        let digit: bool = (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+        if !digit {
+            return false
+        }
+    }
+    true
+}
+
+const DIFF_LINE_CAP: u64 = 4000u64;
+
+/// Full diff for `hash`, capped at 4000 lines.
+pub fn load_diff(repo: str, hash: str) -> Result<bloodline.DiffData, str> needs { std.sys.Process } {
+    if !is_hex(hash) {
+        return Result.Err { error: "invalid commit hash".clone() }
+    }
+    let args: Vec<str> = [
+        "show".clone(),
+        "--no-color".clone(),
+        "--stat=200".clone(),
+        "-p".clone(),
+        hash.clone(),
+    ]
+    let text: str = match run_git(repo, args) {
+        Result.Ok { value } => value,
+        Result.Err { error } => return Result.Err { error: error.clone() },
+    }
+    let all: Vec<str> = text.lines()
+    if all.len() > DIFF_LINE_CAP {
+        let capped: Vec<str> = all.slice(0u64, DIFF_LINE_CAP)
+        return Result.Ok { value: bloodline.DiffData { lines: capped, truncated: true } }
+    }
+    Result.Ok { value: bloodline.DiffData { lines: all, truncated: false } }
+}
