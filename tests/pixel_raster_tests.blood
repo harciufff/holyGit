@@ -243,3 +243,14 @@ test "crossing gap both sides and rail continuous away from crossings" {
         assert max_a > 200u8
     }
 }
+
+test "sdf AA gradient produces fractional alpha pixels" {
+    let s = crossing_state()
+    let img = holygit.pixel_raster.render(s, 140u64, 4u64, 0u64, 0u64)
+    let partial = false
+    for i in 0..(img.w * img.h) {
+        let a = img.data[i * 4u64 + 3u64]
+        if a > 0u8 && a < 255u8 { partial = true }
+    }
+    assert partial
+}

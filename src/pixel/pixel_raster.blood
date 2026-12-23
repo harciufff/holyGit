@@ -244,7 +244,9 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
     let end = if top + commit_avail < rows_all.len() { top + commit_avail } else { rows_all.len() }
     let bottom_y = body_rows.to_f64() * cell_h.to_f64()
 
-    let nn = w * h
+    let wb = w * 2u64
+    let hb = h * 2u64
+    let nn = wb * hb
     let d1: Vec<f64> = Vec.with_capacity(nn)
     let d2: Vec<f64> = Vec.with_capacity(nn)
     let id1: Vec<i64> = Vec.with_capacity(nn)
@@ -367,17 +369,17 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let hx = if x0 > x1 { x0 } else { x1 }
         let ly = if y0 < y1 { y0 } else { y1 }
         let hy = if y0 > y1 { y0 } else { y1 }
-        let bx0 = if lx - maxd < 0.0 { 0u64 } else { (lx - maxd).floor().to_u64() }
-        let bx1 = if hx + maxd >= w.to_f64() { w } else { (hx + maxd).ceil().to_u64() + 1u64 }
-        let by0 = if ly - maxd < 0.0 { 0u64 } else { (ly - maxd).floor().to_u64() }
-        let by1 = if hy + maxd >= h.to_f64() { h } else { (hy + maxd).ceil().to_u64() + 1u64 }
+        let bx0 = if lx - maxd < 0.0 { 0u64 } else { ((lx - maxd) * 2.0).floor().to_u64() }
+        let bx1 = if hx + maxd >= w.to_f64() { wb } else { ((hx + maxd) * 2.0).ceil().to_u64() + 1u64 }
+        let by0 = if ly - maxd < 0.0 { 0u64 } else { ((ly - maxd) * 2.0).floor().to_u64() }
+        let by1 = if hy + maxd >= h.to_f64() { hb } else { ((hy + maxd) * 2.0).ceil().to_u64() + 1u64 }
         let mut_y = by0
         while mut_y < by1 {
             let mut_x = bx0
             while mut_x < bx1 {
-                let d = seg_dist(mut_x.to_f64() + 0.5, mut_y.to_f64() + 0.5, x0, y0, x1, y1)
+                let d = seg_dist((mut_x.to_f64() + 0.5) * 0.5, (mut_y.to_f64() + 0.5) * 0.5, x0, y0, x1, y1)
                 if d <= maxd {
-                    let idx = mut_y * w + mut_x
+                    let idx = mut_y * wb + mut_x
                     if id1[idx] == gid {
                         if d < d1[idx] { d1[idx] = d }
                     } else if id2[idx] == gid {
@@ -397,7 +399,16 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         }
         si += 1u64
     }
-    // Resolve lines with AA + transparent gap where two lines approach.
+    let sdf_dots: Vec<Pt> = Vec.new()
+    for di in top..end {
+        let dr = layouts[di].clone()
+        let ddr = (di - top) + dirty_offset
+        sdf_dots.push(Pt {
+            x: lane_center_px(dr.lane, cell_w, pitch_scale),
+            y: ddr.to_f64() * cell_h.to_f64() + cell_h.to_f64() * 0.5,
+        })
+    }
+    // Resolve lines: nearest primitive wins, smoothstep separation where a second distinct slot approaches.
     let out: Vec<u8> = Vec.with_capacity(nn * 4u64)
     for _ in 0..nn * 4u64 { out.push(0u8) }
     let pi = 0u64
@@ -405,22 +416,32 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let i1 = id1[pi]
         if i1 >= 0i64 {
             let dd1 = d1[pi]
-            let dd2 = d2[pi]
             let i2 = id2[pi]
+            let dd2 = d2[pi]
             if dd1 <= halfw + 0.5 {
-                let a = halfw + 0.5 - dd1
-                let ac = if a > 1.0 { 1.0 } else if a < 0.0 { 0.0 } else { a }
-                let col = group_colors[i1.to_u64()]
-                let idx = pi * 4u64
-                out[idx] = col.0; out[idx + 1u64] = col.1; out[idx + 2u64] = col.2; out[idx + 3u64] = (ac * 255.0).to_u8()
-            } else if i2 >= 0i64 && dd2 <= halfw + 0.5 && dd1 <= halfw + gap {
-                // transparent gap (no draw)
-            } else if i2 >= 0i64 && dd2 <= halfw + 0.5 {
-                let a = halfw + 0.5 - dd2
-                let ac = if a > 1.0 { 1.0 } else if a < 0.0 { 0.0 } else { a }
-                let col = group_colors[i2.to_u64()]
-                let idx = pi * 4u64
-                out[idx] = col.0; out[idx + 1u64] = col.1; out[idx + 2u64] = col.2; out[idx + 3u64] = (ac * 255.0).to_u8()
+                let a0 = halfw + 0.5 - dd1
+                let ac = if a0 > 1.0 { 1.0 } else if a0 < 0.0 { 0.0 } else { a0 }
+                if i2 >= 0i64 {
+                    let c1 = group_colors[i1.to_u64()]
+                    let c2 = group_colors[i2.to_u64()]
+                    let same_slot = c1 == c2
+                    let pxx = (pi % wb).to_f64() * 0.5 + 0.25
+                    let pyy = (pi / wb).to_f64() * 0.5 + 0.25
+                    let near_a_dot = near_dot(pxx, pyy, sdf_dots.clone(), dot_r_final + 4.0)
+                    if !same_slot && !near_a_dot {
+                        let gap_dist = dd2 - dd1
+                        if gap_dist < gap {
+                            let t = if gap_dist <= 0.0 { 0.0 } else { gap_dist / gap }
+                            let ss = t * t * (3.0 - 2.0 * t)
+                            ac = ac * ss
+                        }
+                    }
+                }
+                if ac > 0.0 {
+                    let col = group_colors[i1.to_u64()]
+                    let idx = pi * 4u64
+                    out[idx] = col.0; out[idx + 1u64] = col.1; out[idx + 2u64] = col.2; out[idx + 3u64] = (ac * 255.0).to_u8()
+                }
             }
         }
         pi += 1u64
@@ -438,18 +459,18 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let is_ring = mut_out > 1u64
         let outer = dot_r_final + 0.5
         let inner = if is_ring { dot_r_final - ring_stroke_final * 0.5 } else { 0.0 }
-        let bx0 = if cx - outer < 0.0 { 0u64 } else { (cx - outer).floor().to_u64() }
-        let bx1 = if cx + outer >= w.to_f64() { w } else { (cx + outer).ceil().to_u64() + 1u64 }
-        let by0 = if cy - outer < 0.0 { 0u64 } else { (cy - outer).floor().to_u64() }
-        let by1 = if cy + outer >= h.to_f64() { h } else { (cy + outer).ceil().to_u64() + 1u64 }
+        let bx0 = if cx - outer < 0.0 { 0u64 } else { ((cx - outer) * 2.0).floor().to_u64() }
+        let bx1 = if cx + outer >= w.to_f64() { wb } else { ((cx + outer) * 2.0).ceil().to_u64() + 1u64 }
+        let by0 = if cy - outer < 0.0 { 0u64 } else { ((cy - outer) * 2.0).floor().to_u64() }
+        let by1 = if cy + outer >= h.to_f64() { hb } else { ((cy + outer) * 2.0).ceil().to_u64() + 1u64 }
         let mut_y = by0
         while mut_y < by1 {
             let mut_x = bx0
             while mut_x < bx1 {
-                let px = mut_x.to_f64() + 0.5
-                let py = mut_y.to_f64() + 0.5
+                let px = (mut_x.to_f64() + 0.5) * 0.5
+                let py = (mut_y.to_f64() + 0.5) * 0.5
                 let d = ((px - cx) * (px - cx) + (py - cy) * (py - cy)).sqrt()
-                let idx = (mut_y * w + mut_x) * 4u64
+                let idx = (mut_y * wb + mut_x) * 4u64
                 if is_ring {
                     if d < inner - 0.5 {
                         out[idx] = 0u8; out[idx + 1u64] = 0u8; out[idx + 2u64] = 0u8; out[idx + 3u64] = 0u8
@@ -490,21 +511,21 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
         let r = dot_r_final + 4.0
         let outer = r + stroke_final * 0.5 + 0.5
         let inner = r - stroke_final * 0.5 - 0.5
-        let bx0 = if cx - outer < 0.0 { 0u64 } else { (cx - outer).floor().to_u64() }
-        let bx1 = if cx + outer >= w.to_f64() { w } else { (cx + outer).ceil().to_u64() + 1u64 }
-        let by0 = if cy - outer < 0.0 { 0u64 } else { (cy - outer).floor().to_u64() }
-        let by1 = if cy + outer >= h.to_f64() { h } else { (cy + outer).ceil().to_u64() + 1u64 }
+        let bx0 = if cx - outer < 0.0 { 0u64 } else { ((cx - outer) * 2.0).floor().to_u64() }
+        let bx1 = if cx + outer >= w.to_f64() { wb } else { ((cx + outer) * 2.0).ceil().to_u64() + 1u64 }
+        let by0 = if cy - outer < 0.0 { 0u64 } else { ((cy - outer) * 2.0).floor().to_u64() }
+        let by1 = if cy + outer >= h.to_f64() { hb } else { ((cy + outer) * 2.0).ceil().to_u64() + 1u64 }
         let mut_y = by0
         while mut_y < by1 {
             let mut_x = bx0
             while mut_x < bx1 {
-                let px = mut_x.to_f64() + 0.5
-                let py = mut_y.to_f64() + 0.5
+                let px = (mut_x.to_f64() + 0.5) * 0.5
+                let py = (mut_y.to_f64() + 0.5) * 0.5
                 let d = ((px - cx) * (px - cx) + (py - cy) * (py - cy)).sqrt()
                 let cov = (outer - d).min(d - inner)
                 if cov > 0.0 {
                     let ac = if cov > 1.0 { 1.0 } else { cov }
-                    let idx = (mut_y * w + mut_x) * 4u64
+                    let idx = (mut_y * wb + mut_x) * 4u64
                     let na = (ac * 255.0).to_u8()
                     let old = out[idx + 3u64]
                     out[idx] = 240u8; out[idx + 1u64] = 240u8; out[idx + 2u64] = 250u8
@@ -515,7 +536,7 @@ pub fn render(s: holygit.AppState, width_cells: u64, body_rows: u64, top: u64, d
             mut_y += 1u64
         }
     }
-    PixelImage { w: w, h: h, data: out }
+    PixelImage { w: w, h: h, data: downsample(out, wb, hb, w, h) }
 }
 
 /// Centroid of non-transparent pixels (for dot-centering tests).
