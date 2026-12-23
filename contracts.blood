@@ -121,11 +121,12 @@ pub struct CliArgs {
     pub watch: bool = true,
     pub lanes_heavy: bool = false,
     pub glyph_mode: str = "unicode",
+    pub probe_graphics: bool = false,
 }
 
 /// Pure argv parser: flags may appear before or after the repo path.
 pub fn parse_cli(args: Vec<str>) -> CliArgs {
-    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone() }
+    let out = CliArgs { repo: ".", watch: true, lanes_heavy: false, glyph_mode: "unicode".clone(), probe_graphics: false }
     let repo_set = false
     for a in args {
         if a == "--no-watch" {
@@ -138,6 +139,8 @@ pub fn parse_cli(args: Vec<str>) -> CliArgs {
             out.glyph_mode = "ascii".clone()
         } else if a == "--glyphs=unicode" {
             out.glyph_mode = "unicode".clone()
+        } else if a == "--probe-graphics" {
+            out.probe_graphics = true
         } else if a.len() > 0 && a.byte(0) == '-' {
             // Unknown flag: ignore.
         } else if !repo_set {

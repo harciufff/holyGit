@@ -1,0 +1,30 @@
+/// Recorded-response parser tests for `holy --probe-graphics`.
+namespace holygit.graphics_probe_tests
+
+test "probe parser success cell pixels and kitty response" {
+    let cell = holygit.graphics_probe.parse_cell_pixels("noise\x1b[6;20;10tmore")
+    assert cell is Option.Some((10u64, 20u64))
+    let kitty = holygit.graphics_probe.parse_kitty_apc("\x1b_Gi=31;OK\x1b\\\x1b[?62;22c")
+    assert kitty is Option.Some("\x1b_Gi=31;OK\x1b\\")
+    assert holygit.graphics_probe.graphics_supported("\x1b_Gi=31;OK\x1b\\")
+    assert holygit.graphics_probe.has_da1("\x1b_Gi=31;OK\x1b\\\x1b[?62;22c")
+}
+
+test "probe parser DA1 only means unsupported" {
+    let s = "\x1b[?62;22c"
+    assert !holygit.graphics_probe.graphics_supported(s)
+    assert holygit.graphics_probe.has_da1(s)
+    assert holygit.graphics_probe.parse_kitty_apc(s) is Option.None
+    assert holygit.graphics_probe.parse_cell_pixels(s) is Option.None
+}
+
+test "probe parser timeout empty and garbage" {
+    assert holygit.graphics_probe.parse_cell_pixels("") is Option.None
+    assert holygit.graphics_probe.parse_kitty_apc("") is Option.None
+    assert !holygit.graphics_probe.graphics_supported("")
+    assert !holygit.graphics_probe.has_da1("")
+    assert holygit.graphics_probe.parse_cell_pixels("garbage") is Option.None
+    assert holygit.graphics_probe.parse_kitty_apc("garbage") is Option.None
+    assert !holygit.graphics_probe.graphics_supported("garbage")
+    assert holygit.graphics_probe.escape_bytes("\x1b_Gi=31;OK\x1b\\") == "\\x1b_Gi=31;OK\\x1b\\"
+}

@@ -1,0 +1,323 @@
+/// Standalone Kitty graphics probe: run from a real terminal (`holy --probe-graphics`).
+namespace holygit.graphics_probe
+
+priv fn bytes_to_str(buf: Vec<u8>, n: u64) -> str {
+    std.text.from_utf8_lossy(buf.slice(0u64, n))
+}
+
+priv fn write(s: str) needs { std.sys.Stdio } {
+    let b: Vec<u8> = Vec.new()
+    for i in 0..s.len() { b.push(s.byte(i)) }
+    try { std.sys.Stdio.write_out(b.slice(0u64, b.len()))? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Escaped printable form of a response (ESC as \x1b, controls as \xNN).
+pub fn escape_bytes(s: str) -> str {
+    let out = "".clone()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 0x1Bu8 { out.push("\\x1b") }
+        else if b == '\r' { out.push("\\r") }
+        else if b == '\n' { out.push("\\n") }
+        else if b < 32u8 || b > 126u8 { out.push("?") }
+        else { std.text.push_byte(mut out, b) }
+    }
+    out
+}
+
+/// Parse `CSI 6 ; height ; width t`; returns (width, height) in cells/pixels as reported.
+pub fn parse_cell_pixels(s: str) -> Option<(u64, u64)> {
+    let i = 0u64
+    while i + 6u64 < s.len() {
+        if s.byte(i) == 0x1Bu8 && s.byte(i + 1u64) == '[' && s.byte(i + 2u64) == '6' && s.byte(i + 3u64) == ';' {
+            let h = 0u64
+            let w = 0u64
+            let j = i + 4u64
+            let phase = 0u64
+            while j < s.len() {
+                let b = s.byte(j)
+                if b >= '0' && b <= '9' {
+                    let d = (b - '0').to_u64()
+                    if phase == 0u64 { h = h * 10u64 + d } else { w = w * 10u64 + d }
+                } else if b == ';' && phase == 0u64 {
+                    phase = 1u64
+                } else if b == 't' && phase == 1u64 {
+                    if h > 0u64 && w > 0u64 { return Option.Some((w, h)) }
+                    return Option.None
+                } else {
+                    break
+                }
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+/// True when the byte string contains a DA1 response (`CSI ? ... c`).
+pub fn has_da1(s: str) -> bool {
+    let i = 0u64
+    while i + 3u64 < s.len() {
+        if s.byte(i) == 0x1Bu8 && s.byte(i + 1u64) == '[' && s.byte(i + 2u64) == '?' {
+            let j = i + 3u64
+            while j < s.len() {
+                if s.byte(j) == 'c' { return true }
+                if s.byte(j) < 0x20u8 || s.byte(j) > 0x7Eu8 { break }
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Payload of the first `ESC _ G ... ESC \` APC response, or None.
+pub fn parse_kitty_apc(s: str) -> Option<str> {
+    let i = 0u64
+    while i + 3u64 < s.len() {
+        if s.byte(i) == 0x1Bu8 && s.byte(i + 1u64) == '_' && s.byte(i + 2u64) == 'G' {
+            let j = i + 3u64
+            while j + 1u64 < s.len() {
+                if s.byte(j) == 0x1Bu8 && s.byte(j + 1u64) == '\\' {
+                    return Option.Some(s[i..j + 2u64].clone())
+                }
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+pub fn graphics_supported(resp: str) -> bool {
+    match parse_kitty_apc(resp) {
+        Option.Some(p) => p.contains(";OK") || p.contains("i=31"),
+        Option.None => false,
+    }
+}
+
+priv fn drain(max_ms: i32, until_da1: bool) -> str needs { std.sys.Clock, std.os.Libc, std.sys.Stdio } {
+    let out: Vec<u8> = Vec.new()
+    let start = std.sys.Clock.now()
+    let deadline = start + max_ms.to_u64() * 1_000_000u64
+    let done = false
+    while !done {
+        let now = std.sys.Clock.now()
+        if now >= deadline { break }
+        let left_ms = ((deadline - now) / 1_000_000u64).to_i32()
+        let batch = std.os.poll_batch(0, std.os.POLLIN)
+        let got = try { std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1u64), if left_ms < 1i32 { 1i32 } else { left_ms })? } catch { std.os.Errno { .. } => 0 }
+        if got > 0i32 {
+            let chunk = std.bytes.Bytes.with_capacity(512u64)
+            let n = try { std.sys.Stdio.read_in_max(mut chunk, 512u64)? } catch { std.sys.IoError { .. } => 0u64 }
+            if n > 0u64 {
+                let vb = chunk.into_vec()
+                for k in 0..vb.len() { out.push(vb[k]) }
+                let s = bytes_to_str(out, out.len())
+                if until_da1 && has_da1(s) { break }
+                if !until_da1 && parse_cell_pixels(s) is Option.Some(_) { break }
+            }
+        }
+    }
+    bytes_to_str(out, out.len())
+}
+
+priv fn base64(input: Vec<u8>, n: u64) -> str {
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    let out = "".clone()
+    let i = 0u64
+    while i + 3u64 <= n {
+        let v = (input[i].to_u64() << 16u64) | (input[i + 1u64].to_u64() << 8u64) | input[i + 2u64].to_u64()
+        out.push(alphabet[(v >> 18u64) & 63u64..((v >> 18u64) & 63u64) + 1u64].clone())
+        out.push(alphabet[(v >> 12u64) & 63u64..((v >> 12u64) & 63u64) + 1u64].clone())
+        out.push(alphabet[(v >> 6u64) & 63u64..((v >> 6u64) & 63u64) + 1u64].clone())
+        out.push(alphabet[v & 63u64..(v & 63u64) + 1u64].clone())
+        i += 3u64
+    }
+    let rem = n - i
+    if rem == 1u64 {
+        let v = input[i].to_u64() << 16u64
+        out.push(alphabet[(v >> 18u64) & 63u64..((v >> 18u64) & 63u64) + 1u64].clone())
+        out.push(alphabet[(v >> 12u64) & 63u64..((v >> 12u64) & 63u64) + 1u64].clone())
+        out.push("==")
+    } else if rem == 2u64 {
+        let v = (input[i].to_u64() << 16u64) | (input[i + 1u64].to_u64() << 8u64)
+        out.push(alphabet[(v >> 18u64) & 63u64..((v >> 18u64) & 63u64) + 1u64].clone())
+        out.push(alphabet[(v >> 12u64) & 63u64..((v >> 12u64) & 63u64) + 1u64].clone())
+        out.push(alphabet[(v >> 6u64) & 63u64..((v >> 6u64) & 63u64) + 1u64].clone())
+        out.push("=")
+    }
+    out
+}
+
+// Build a small RGBA test image: 3 lanes, one merge curve, 3 dots.
+priv fn make_test_image(cell_w: u64, cell_h: u64) -> Vec<u8> {
+    let cw = if cell_w > 0u64 { cell_w } else { 10u64 }
+    let ch = if cell_h > 0u64 { cell_h } else { 20u64 }
+    let w = cw * 12u64
+    let h = ch * 6u64
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    for _ in 0..w * h {
+        px.push(20u8); px.push(22u8); px.push(30u8); px.push(255u8)
+    }
+    let colors = [[122u8, 162u8, 247u8], [247u8, 118u8, 142u8], [158u8, 206u8, 106u8]]
+    let lane_x = [24u64, 64u64, 104u64]
+    // vertical lane lines
+    for lane in 0..3u64 {
+        let x = lane_x[lane]
+        let mut_y = 0u64
+        while mut_y < h {
+            let mut_dx = 0u64
+            while mut_dx < 2u64 {
+                let xx = x + mut_dx
+                if xx < w {
+                    let idx = (mut_y * w + xx) * 4u64
+                    px[idx] = colors[lane][0]; px[idx + 1u64] = colors[lane][1]; px[idx + 2u64] = colors[lane][2]
+                }
+                mut_dx += 1u64
+            }
+            mut_y += 1u64
+        }
+    }
+    // merge curve from lane 0 dot to lane 2
+    let mut_t = 0u64
+    while mut_t <= 100u64 {
+        let t = mut_t.to_f64() / 100.0
+        let x = (24.0 * (1.0 - t) * (1.0 - t) + 64.0 * 2.0 * (1.0 - t) * t + 104.0 * t * t).to_u64()
+        let y = (ch * 2u64).to_f64() + ((ch * 3u64).to_f64() - (ch * 2u64).to_f64()) * t
+        let yy = y.to_u64()
+        let idx = (yy * w + x) * 4u64
+        if idx + 3u64 < px.len() {
+            px[idx] = 247u8; px[idx + 1u64] = 118u8; px[idx + 2u64] = 142u8
+        }
+        mut_t += 1u64
+    }
+    // dots at lane x, row centers
+    let dot_y = [ch * 2u64, ch * 3u64, ch * 4u64]
+    for lane in 0..3u64 {
+        let cx = lane_x[lane]
+        let cy = dot_y[lane]
+        let mut_dy = 0u64
+        while mut_dy < 10u64 {
+            let mut_dx = 0u64
+            while mut_dx < 10u64 {
+                let dx = if mut_dx >= 5u64 { mut_dx - 5u64 } else { 5u64 - mut_dx }
+                let dy = if mut_dy >= 5u64 { mut_dy - 5u64 } else { 5u64 - mut_dy }
+                if dx * dx + dy * dy <= 25u64 {
+                    let xx = if cx + mut_dx >= 5u64 { cx + mut_dx - 5u64 } else { 0u64 }
+                    let yy = if cy + mut_dy >= 5u64 { cy + mut_dy - 5u64 } else { 0u64 }
+                    if xx < w && yy < h {
+                        let idx = (yy * w + xx) * 4u64
+                        px[idx] = colors[lane][0]; px[idx + 1u64] = colors[lane][1]; px[idx + 2u64] = colors[lane][2]
+                    }
+                }
+                mut_dx += 1u64
+            }
+            mut_dy += 1u64
+        }
+    }
+    px
+}
+
+priv fn transmit_place(w: u64, h: u64, cell_w: u64, cell_h: u64) needs { std.sys.Stdio } {
+    let px = make_test_image(cell_w, cell_h)
+    let img_w = w * cell_w
+    let img_h = h * cell_h
+    let b64 = base64(px, px.len())
+    let chunk = 4000u64
+    let total = b64.len()
+    let off = 0u64
+    let first = true
+    while off < total {
+        let end = if off + chunk < total { off + chunk } else { total }
+        let more = if end < total { 1u64 } else { 0u64 }
+        let hdr = if first {
+            "\\x1b_Ga=T,f=32,s=${img_w},v=${img_h},i=31,c=${w},r=${h},q=2,m=${more};".clone()
+        } else {
+            "\\x1b_Gm=${more};".clone()
+        }
+        // use real ESC byte
+        let esc = "\x1b_G".clone()
+        let ctrl = if first {
+            "a=T,f=32,s=${img_w},v=${img_h},i=31,c=${w},r=${h},q=2,m=${more};".clone()
+        } else { "m=${more};".clone() }
+        write("${esc}${ctrl}${b64[off..end]}\x1b\\")
+        first = false
+        off = end
+    }
+}
+
+pub fn run() -> u8 needs { std.sys.Stdio, std.sys.Tty, std.sys.Env, std.sys.Clock, std.os.Libc } {
+    let stdin_tty = std.sys.Stdio.is_tty(0)
+    let stdout_tty = std.sys.Stdio.is_tty(1)
+    let term = std.os.env("TERM") ?? ""
+    let term_program = std.os.env("TERM_PROGRAM") ?? ""
+    let colorterm = std.os.env("COLORTERM") ?? ""
+    write("probe: stdin_tty=${stdin_tty} stdout_tty=${stdout_tty} TERM=${term} TERM_PROGRAM=${term_program} COLORTERM=${colorterm}\r\n")
+    if !stdin_tty || !stdout_tty {
+        write("GRAPHICS NO reason=no-tty\r\n")
+        return 3u8
+    }
+    let fd_in = std.os.from_raw(0)
+    let saved = try { std.sys.Tty.raw_mode(fd_in)? } catch { std.sys.IoError { .. } => {
+        try { std.os.close(move fd_in)? } catch { std.os.Errno { .. } => {} }
+        write("GRAPHICS NO reason=raw-mode-failed\r\n")
+        return 3u8
+    } }
+    let result_code = 2u8
+    let verdict = "GRAPHICS NO reason=kitty-unsupported".clone()
+    write("\x1b[16t")
+        let resp1 = drain(500i32, false)
+        let cell = parse_cell_pixels(resp1)
+        let cell_w = match cell { Option.Some(v) => v.0, Option.None => 0u64 }
+        let cell_h = match cell { Option.Some(v) => v.1, Option.None => 0u64 }
+        if cell_w > 0u64 {
+            write("cell_pixels=${cell_w}x${cell_h}\r\n")
+        } else {
+            write("cell_pixels=none raw=${escape_bytes(resp1)}\r\n")
+        }
+        write("\x1b_Gi=31,a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[c")
+        let resp2 = drain(500i32, true)
+        let kitty = parse_kitty_apc(resp2)
+        write("kitty_response=${match kitty { Option.Some(v) => escape_bytes(v), Option.None => "none".clone() }}\r\n")
+        write("da1=${has_da1(resp2)} raw=${escape_bytes(resp2)}\r\n")
+        if graphics_supported(resp2) {
+            let cw = if cell_w > 0u64 { cell_w } else { 10u64 }
+            let ch = if cell_h > 0u64 { cell_h } else { 20u64 }
+            write("\x1b[2J\x1b[3;3H")
+            transmit_place(10u64, 6u64, cw, ch)
+            let label_rows = [
+                "lane/main    ● merge curve",
+                "  │          ╭─ fork",
+                "  ●──────────○ merge",
+                "  │          ╰─ join",
+                "  ●",
+                "  │",
+            ]
+            for r in 0..6u64 {
+                write("\x1b[${3u64 + r};15H${label_rows[r]}")
+            }
+            write("\x1b[12;3HPress q to delete test image...")
+            let waiting = true
+            while waiting {
+                let batch = std.os.poll_batch(0, std.os.POLLIN)
+                let got = try { std.os.Libc.poll(mut batch, std.ffi.CNfds.from_u64(1u64), 1000i32)? } catch { std.os.Errno { .. } => 0 }
+                if got > 0i32 {
+                    let chunk = std.bytes.Bytes.with_capacity(16u64)
+                    let n = try { std.sys.Stdio.read_in_max(mut chunk, 16u64)? } catch { std.sys.IoError { .. } => 0u64 }
+                    let vb = chunk.into_vec()
+                    for k in 0..n {
+                        if k < vb.len() && (vb[k] == 'q' || vb[k] == 'Q') { waiting = false }
+                    }
+                }
+            }
+            write("\x1b_Ga=d,d=I,i=31\x1b\\\x1b[2J\x1b[H")
+            verdict = "GRAPHICS OK cell=${cw}x${ch}".clone()
+            result_code = 0u8
+        }
+    try { std.sys.Tty.restore(fd_in, saved)? } catch { std.sys.IoError { .. } => {} }
+    try { std.os.close(move fd_in)? } catch { std.os.Errno { .. } => {} }
+    write("${verdict}\r\n")
+    result_code
+}
