@@ -1,0 +1,309 @@
+/// Ported from Gitunia (github.com/Aleksanderis/Gitunia), MIT License.
+/// Copyright (c) Aleksandras T. Original files: GraphGlyphSet.cs, GraphDiagonals.cs,
+/// LaneCellBuilder.cs, GraphCell.cs, LineDirections.cs, DiagonalMark.cs.
+namespace holygit.graph_render
+
+pub const DIR_UP: u64 = 1u64
+pub const DIR_DOWN: u64 = 2u64
+pub const DIR_LEFT: u64 = 4u64
+pub const DIR_RIGHT: u64 = 8u64
+
+pub struct GlyphSet {
+    pub node: str,
+    pub merge_node: str,
+    pub line_node: str,
+    pub lines: str,
+    pub depart_right: str,
+    pub depart_left: str,
+    pub ellipsis: str,
+    pub current_branch: str,
+    pub local_branch: str,
+    pub ascii: bool,
+}
+
+pub fn GlyphSet.unicode() -> GlyphSet {
+    GlyphSet {
+        node: "●".clone(),
+        merge_node: "○".clone(),
+        line_node: "├".clone(),
+        lines: " │││─╯╮┤─╰╭├─┴┬┼".clone(),
+        depart_right: "╲".clone(),
+        depart_left: "╱".clone(),
+        ellipsis: "…".clone(),
+        current_branch: "◉ ".clone(),
+        local_branch: "◇ ".clone(),
+        ascii: false,
+    }
+}
+
+pub fn GlyphSet.ascii_set() -> GlyphSet {
+    GlyphSet {
+        node: "*".clone(),
+        merge_node: "o".clone(),
+        line_node: "|".clone(),
+        lines: " |||-/\\|-\\/|---+".clone(),
+        depart_right: "\\".clone(),
+        depart_left: "/".clone(),
+        ellipsis: "~".clone(),
+        current_branch: "HEAD -> ".clone(),
+        local_branch: "".clone(),
+        ascii: true,
+    }
+}
+
+pub fn GlyphSet.for_lane(g: GlyphSet, directions: u64) -> str {
+    // lines is ASCII for byte indexing except the Unicode box glyphs are 3 bytes each;
+    // decode by scalar index via char list.
+    let idx = 0u64
+    let cur = 0u64
+    let i = 0u64
+    while i < g.lines.len() {
+        let b = g.lines.byte(i)
+        if (b & 0xC0u8) != 0x80u8 {
+            if cur == directions {
+                let nxt = next_scalar_len(b)
+                return g.lines[i..i + nxt].clone()
+            }
+            cur += 1u64
+        }
+        i += next_scalar_len(b)
+    }
+    " ".clone()
+}
+
+fn next_scalar_len(b: u8) -> u64 {
+    if b < 0x80u8 { 1u64 } else if b < 0xE0u8 { 2u64 } else if b < 0xF0u8 { 3u64 } else { 4u64 }
+}
+
+@derive(Copy)
+pub struct DiagonalMark {
+    pub lane: u64,
+    pub to_right: bool,
+    pub color: i64,
+}
+
+pub struct RowDiagonals {
+    pub skip_lanes: Vec<u64>,
+    pub marks: Vec<DiagonalMark>,
+    pub skip_arriving: Vec<u64>,
+}
+
+pub fn RowDiagonals.none() -> RowDiagonals {
+    RowDiagonals { skip_lanes: Vec.new(), marks: Vec.new(), skip_arriving: Vec.new() }
+}
+
+pub struct GraphCell {
+    pub glyph: str,
+    pub color: i64,
+}
+
+@derive(Copy, Eq)
+pub struct DiagonalJunction {
+    pub node_lane: u64,
+    pub other_lane: u64,
+    pub outgoing_color: i64,
+    pub incoming_color: i64,
+}
+
+pub fn junctions_of(row: holygit.graph_core.GraphRow, lane_columns: u64) -> Vec<DiagonalJunction> {
+    let out: Vec<DiagonalJunction> = Vec.new()
+    for ending in row.edges {
+        if ending.kind != holygit.graph_core.EdgeKind.Incoming || ending.from_lane == row.lane { continue }
+        let hi = if ending.from_lane > row.lane { ending.from_lane } else { row.lane }
+        if hi >= lane_columns { continue }
+        for starting in row.edges {
+            if starting.kind == holygit.graph_core.EdgeKind.Outgoing && starting.to_lane == ending.from_lane {
+                out.push(DiagonalJunction {
+                    node_lane: row.lane,
+                    other_lane: ending.from_lane,
+                    outgoing_color: starting.color.to_i64(),
+                    incoming_color: ending.color.to_i64(),
+                })
+            }
+        }
+    }
+    out
+}
+
+fn has_room(rows: Vec<holygit.graph_core.GraphRow>, index: u64, lane: u64) -> bool {
+    if index >= rows.len() { return false }
+    let row = rows[index]
+    let has_lane = false
+    let ends_here = 0u64
+    let starts_here = 0u64
+    for e in row.edges {
+        if e.kind == holygit.graph_core.EdgeKind.Through {
+            if e.from_lane == lane { has_lane = true }
+            continue
+        }
+        let far = if e.kind == holygit.graph_core.EdgeKind.Incoming { e.from_lane } else { e.to_lane }
+        if far == row.lane { continue }
+        let lo = if far < row.lane { far } else { row.lane }
+        let hi = if far > row.lane { far } else { row.lane }
+        if lo <= lane && lane <= hi { return false }
+    }
+    if row.lane != lane { return has_lane }
+    for e in row.edges {
+        if e.kind == holygit.graph_core.EdgeKind.Incoming { ends_here += 1u64 }
+        else if e.kind == holygit.graph_core.EdgeKind.Outgoing { starts_here += 1u64 }
+    }
+    // decorations unknown here; node lane with one in/out can take a diagonal (view keeps dot for labelled rows via no-diagonal option if needed)
+    ends_here == 1u64 && starts_here == 1u64
+}
+
+fn departs(rows: Vec<holygit.graph_core.GraphRow>, index: u64, j: DiagonalJunction) -> bool {
+    index + 1u64 < rows.len() && has_room(rows, index + 1u64, j.other_lane)
+}
+
+fn corner_crossed(row: holygit.graph_core.GraphRow, j: DiagonalJunction) -> bool {
+    let is_right = j.other_lane > j.node_lane
+    for e in row.edges {
+        if e.kind == holygit.graph_core.EdgeKind.Through { continue }
+        let far = if e.kind == holygit.graph_core.EdgeKind.Incoming { e.from_lane } else { e.to_lane }
+        if if is_right { far > j.other_lane } else { far < j.other_lane } { return true }
+    }
+    false
+}
+
+fn arrives(rows: Vec<holygit.graph_core.GraphRow>, index: u64, j: DiagonalJunction, lane_columns: u64) -> bool {
+    if index < 1u64 || index >= rows.len() - 1u64 { return false }
+    let dep = departs(rows.clone(), index, j)
+    if (dep && !corner_crossed(rows[index], j)) || !has_room(rows.clone(), index - 1u64, j.other_lane) { return false }
+    if index >= 2u64 {
+        for taken in junctions_of(rows[index - 2u64], lane_columns) {
+            if taken.other_lane == j.other_lane && departs(rows.clone(), index - 2u64, taken) { return false }
+        }
+    }
+    true
+}
+
+pub fn plan_for(rows: Vec<holygit.graph_core.GraphRow>, index: u64, lane_columns: u64) -> RowDiagonals {
+    let plan = RowDiagonals.none()
+    if index < rows.len() {
+        for j in junctions_of(rows[index], lane_columns) {
+            if departs(rows.clone(), index, j) { plan.skip_lanes.push(j.other_lane) }
+            if arrives(rows.clone(), index, j, lane_columns) { plan.skip_arriving.push(j.other_lane) }
+        }
+    }
+    if index > 0u64 {
+        for j in junctions_of(rows[index - 1u64], lane_columns) {
+            if departs(rows.clone(), index - 1u64, j) {
+                plan.marks.push(DiagonalMark { lane: j.other_lane, to_right: j.other_lane > j.node_lane, color: j.outgoing_color })
+            }
+        }
+    }
+    if index + 1u64 < rows.len() {
+        for j in junctions_of(rows[index + 1u64], lane_columns) {
+            if arrives(rows.clone(), index + 1u64, j, lane_columns) {
+                plan.marks.push(DiagonalMark { lane: j.other_lane, to_right: j.other_lane < j.node_lane, color: j.incoming_color })
+            }
+        }
+    }
+    plan
+}
+
+fn contains_u64(v: Vec<u64>, x: u64) -> bool {
+    for y in v { if y == x { return true } }
+    false
+}
+
+fn add_dir(mut dirs: Vec<u64>, mut colors: Vec<i64>, column: u64, added: u64, color: i64) {
+    if dirs[column] == 0u64 { colors[column] = color }
+    dirs[column] = dirs[column] | added
+}
+
+fn connect(mut dirs: Vec<u64>, mut colors: Vec<i64>, other: u64, node: u64, vertical: u64, color: i64) {
+    if other == node { return }
+    let from = if other < node { other } else { node }
+    let to = if other > node { other } else { node }
+    let is_right = other > node
+    let mut_col = from * 2u64 + 1u64
+    while mut_col < to * 2u64 {
+        add_dir(mut dirs, mut colors, mut_col, DIR_LEFT | DIR_RIGHT, color)
+        mut_col += 1u64
+    }
+    let sideways = if is_right { DIR_LEFT } else { DIR_RIGHT }
+    add_dir(mut dirs, mut colors, other * 2u64, vertical | sideways, color)
+}
+
+pub fn build_cells(
+    row: holygit.graph_core.GraphRow,
+    lane_columns: u64,
+    glyphs: GlyphSet,
+    is_decorated: bool,
+    plan: RowDiagonals,
+) -> Vec<GraphCell> {
+    let n = lane_columns * 2u64
+    let dirs: Vec<u64> = Vec.with_capacity(n)
+    let colors: Vec<i64> = Vec.with_capacity(n)
+    for _ in 0..n {
+        dirs.push(0u64)
+        colors.push(-1i64)
+    }
+    let node_lane = if row.lane < lane_columns { row.lane } else { lane_columns - 1u64 }
+    let outgoing = 0u64
+    let incoming = 0u64
+    for e in row.edges {
+        if e.kind == holygit.graph_core.EdgeKind.Through { continue }
+        if e.kind == holygit.graph_core.EdgeKind.Incoming {
+            incoming += 1u64
+            let lane = if e.from_lane < lane_columns { e.from_lane } else { lane_columns - 1u64 }
+            if !contains_u64(plan.skip_arriving.clone(), e.from_lane) {
+                connect(mut dirs, mut colors, lane, node_lane, DIR_UP, e.color.to_i64())
+            }
+        } else {
+            outgoing += 1u64
+            let lane = if e.to_lane < lane_columns { e.to_lane } else { lane_columns - 1u64 }
+            if !contains_u64(plan.skip_lanes.clone(), e.to_lane) {
+                connect(mut dirs, mut colors, lane, node_lane, DIR_DOWN, e.color.to_i64())
+            }
+        }
+    }
+    for e in row.edges {
+        if e.kind != holygit.graph_core.EdgeKind.Through { continue }
+        let lane = if e.from_lane < lane_columns { e.from_lane } else { lane_columns - 1u64 }
+        let col = lane * 2u64
+        if dirs[col] != (DIR_LEFT | DIR_RIGHT) {
+            add_dir(mut dirs, mut colors, col, DIR_UP | DIR_DOWN, e.color.to_i64())
+        }
+    }
+    let cells: Vec<GraphCell> = Vec.with_capacity(n)
+    for col in 0..n {
+        if dirs[col] == 0u64 {
+            cells.push(GraphCell { glyph: " ".clone(), color: -1i64 })
+        } else {
+            cells.push(GraphCell { glyph: glyphs.for_lane(dirs[col]), color: colors[col] })
+        }
+    }
+    let is_line_commit = !is_decorated && incoming == 1u64 && outgoing == 1u64
+    let node_glyph = if outgoing > 1u64 { glyphs.merge_node.clone() } else if is_line_commit { glyphs.line_node.clone() } else { glyphs.node.clone() }
+    cells[node_lane * 2u64] = GraphCell { glyph: node_glyph, color: row.node_color.to_i64() }
+    for mark in plan.marks {
+        let col = mark.lane * 2u64
+        if col < cells.len() {
+            cells[col] = GraphCell {
+                glyph: if mark.to_right { glyphs.depart_right.clone() } else { glyphs.depart_left.clone() },
+                color: mark.color,
+            }
+        }
+    }
+    cells
+}
+
+/// 12-slot branch palette (dot, line and pill all use the same slot).
+pub fn slot_color(slot: u64) -> tui.Color {
+    match slot % 12u64 {
+        0 => tui.Color.rgb(122u8, 162u8, 247u8),
+        1 => tui.Color.rgb(247u8, 118u8, 142u8),
+        2 => tui.Color.rgb(158u8, 206u8, 106u8),
+        3 => tui.Color.rgb(224u8, 175u8, 104u8),
+        4 => tui.Color.rgb(187u8, 154u8, 247u8),
+        5 => tui.Color.rgb(125u8, 207u8, 255u8),
+        6 => tui.Color.rgb(255u8, 138u8, 101u8),
+        7 => tui.Color.rgb(112u8, 214u8, 190u8),
+        8 => tui.Color.rgb(232u8, 148u8, 224u8),
+        9 => tui.Color.rgb(196u8, 205u8, 112u8),
+        10 => tui.Color.rgb(255u8, 176u8, 140u8),
+        _ => tui.Color.rgb(160u8, 176u8, 214u8),
+    }
+}

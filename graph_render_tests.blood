@@ -1,0 +1,26 @@
+namespace holygit.graph_render_tests
+
+test "ported glyph table lookup and diagonals" {
+    let g = holygit.graph_render.GlyphSet.unicode()
+    assert g.for_lane(0u64) == " "
+    assert g.for_lane(3u64) == "│"
+    assert g.for_lane(12u64) == "─"
+    assert g.for_lane(15u64) == "┼"
+    assert g.depart_right == "╲" && g.depart_left == "╱"
+    assert holygit.graph_render.slot_color(0u64) == holygit.graph_render.slot_color(12u64)
+}
+
+test "ported lane cells draw merge node and elbows" {
+    let cs: Vec<holygit.Commit> = Vec.new()
+    cs.push(holygit.Commit { hash: "m".clone(), short: "m".clone(), parents: ["a".clone(), "b".clone()].clone(), refs: ["main".clone()].clone(), author: "a".clone(), time: 0i64, subject: "m".clone() })
+    cs.push(holygit.Commit { hash: "a".clone(), short: "a".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "a".clone() })
+    cs.push(holygit.Commit { hash: "b".clone(), short: "b".clone(), parents: Vec.new(), refs: Vec.new(), author: "a".clone(), time: 0i64, subject: "b".clone() })
+    let rows = holygit.graph_core.layout(cs, "main")
+    let plan = holygit.graph_render.RowDiagonals.none()
+    let cells = holygit.graph_render.build_cells(rows[0], 2u64, holygit.graph_render.GlyphSet.unicode(), true, plan)
+    assert cells.len() == 4u64
+    let text = "".clone()
+    for c in cells { std.text.push(mut text, c.glyph) }
+    assert text.contains("○")
+    assert text.contains("╮")
+}
