@@ -318,3 +318,179 @@ test "shell parse_cli handles repo path and --no-watch" {
     assert d.repo == "."
     assert !d.watch
 }
+
+// ---------------------------------------------------------------------------
+// Worktrees view interactions
+// ---------------------------------------------------------------------------
+
+test "shell status bar prefixes app name holyGit" {
+    let s = mk_state()
+    let app = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("holyGit")
+    assert app.contains("holygit-fixture")
+}
+
+test "shell help overlay lists worktrees keys" {
+    let s = mk_state()
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert on_key(mut s, key('?')) == tui.Action.Redraw
+        let app = tui.TestApp.new<holygit.Msg>(90u16, 26u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("filter graph to branch")
+        assert app.contains("cd to worktree on exit")
+        assert app.contains("remove / prune worktree")
+        assert app.contains("dirty conflict warnings")
+    }
+}
+
+priv fn wt_state(cols: u64) -> holygit.AppState {
+    let s = mk_state()
+    s.view = holygit.View.Worktrees
+    s.wt_cols = cols
+    s
+}
+
+test "shell worktrees grid movement j k h l and arrows" {
+    let s = wt_state(2u64)
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert on_key(mut s, key('j')) == tui.Action.Redraw
+        assert s.wt_selected == 1u64
+        assert on_key(mut s, key('k')) == tui.Action.Redraw
+        assert s.wt_selected == 0u64
+        // h/l move within the 2-column grid.
+        assert on_key(mut s, key('l')) == tui.Action.Redraw
+        assert s.wt_selected == 1u64
+        // Already at the right edge of the 2-col row: l stays.
+        assert on_key(mut s, key('l')) == tui.Action.Redraw
+        assert s.wt_selected == 1u64
+        assert on_key(mut s, key('h')) == tui.Action.Redraw
+        assert s.wt_selected == 0u64
+        // Arrow keys mirror hjkl.
+        assert on_key(mut s, key(terminal.KEY_RIGHT)) == tui.Action.Redraw
+        assert s.wt_selected == 1u64
+        assert on_key(mut s, key(terminal.KEY_LEFT)) == tui.Action.Redraw
+        assert s.wt_selected == 0u64
+        assert on_key(mut s, key(terminal.KEY_DOWN)) == tui.Action.Redraw
+        assert s.wt_selected == 1u64
+        assert on_key(mut s, key(terminal.KEY_UP)) == tui.Action.Redraw
+        assert s.wt_selected == 0u64
+        assert on_key(mut s, key('G')) == tui.Action.Redraw
+        assert s.wt_selected == 2u64
+        assert on_key(mut s, key('g')) == tui.Action.Redraw
+        assert s.wt_selected == 0u64
+    }
+}
+
+test "shell worktrees y copies path status" {
+    let s = wt_state(2u64)
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert on_key(mut s, key('j')) == tui.Action.Redraw
+        assert on_key(mut s, key('y')) == tui.Action.Redraw
+        assert s.status == "Copied path"
+        assert !s.status_error
+    }
+}
+
+test "shell worktrees o sets cd_path and quits" {
+    let s = wt_state(2u64)
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert on_key(mut s, key('j')) == tui.Action.Redraw
+        assert on_key(mut s, key('o')) == tui.Action.Quit
+        assert s.cd_path == "/tmp/holygit-fixture-lanes/graph"
+        assert s.quit
+    }
+}
+
+test "shell worktrees d refuses main current and locked worktrees" {
+    let s = wt_state(2u64)
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        // Main worktree selected: refuse.
+        assert on_key(mut s, key('d')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert s.status_error
+        assert s.status == "Cannot remove the main worktree"
+        // Locked worktree refuses even though it is not main.
+        s.worktrees[1].locked = true
+        s.wt_selected = 1u64
+        assert on_key(mut s, key('d')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert s.status_error
+        assert s.status.contains("locked")
+        // Current worktree (the one holyGit runs in) refuses.
+        s.worktrees[1].locked = false
+        s.repo = s.worktrees[1].path.clone()
+        assert on_key(mut s, key('d')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert s.status_error
+        assert s.status == "Cannot remove the current worktree"
+    }
+}
+
+test "shell worktrees d opens confirm remove modal and n cancels" {
+    let s = wt_state(2u64)
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        s.wt_selected = 1u64
+        assert on_key(mut s, key('d')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.ConfirmRemove
+        assert s.pending_path == "/tmp/holygit-fixture-lanes/graph"
+        assert s.pending_branch == "lane/graph"
+        let app = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("Remove worktree")
+        assert app.contains("git worktree remove --force /tmp/holygit-fixture-lanes/graph")
+        assert app.contains("S1")
+        assert app.contains("y confirm")
+        assert on_key(mut s, key('n')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert s.pending_path == ""
+    }
+}
+
+test "shell worktrees confirm remove closes overlay and reports error on bad repo" {
+    let s = wt_state(2u64)
+    s.repo = "/tmp/holygit-no-such-repo-xyz".clone()
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        s.wt_selected = 1u64
+        assert on_key(mut s, key('d')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.ConfirmRemove
+        assert on_key(mut s, key('y')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert s.status_error
+        assert s.status.len() > 0u64
+    }
+}
+
+test "shell worktrees p opens prune modal and w opens warning list" {
+    let s = wt_state(2u64)
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        assert on_key(mut s, key('p')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.ConfirmPrune
+        let app = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
+        app.draw { mut v => draw(s, mut v) }
+        assert app.contains("Prune worktrees")
+        assert app.contains("git worktree prune")
+        assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+
+        assert on_key(mut s, key('w')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.WarningList
+        let app2 = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
+        app2.draw { mut v => draw(s, mut v) }
+        assert app2.contains("Dirty conflict warnings")
+        assert on_key(mut s, key(terminal.KEY_ESCAPE)) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+    }
+}
+
+test "shell worktrees L toggles lock via git and reports error on bad repo" {
+    let s = wt_state(2u64)
+    s.repo = "/tmp/holygit-no-such-repo-xyz".clone()
+    provide { std.sys.Stdio.Capture, std.sys.SystemProcess } {
+        s.wt_selected = 1u64
+        assert on_key(mut s, key('L')) == tui.Action.Redraw
+        assert s.overlay == holygit.Overlay.None
+        assert s.status_error
+        assert s.status.len() > 0u64
+    }
+}

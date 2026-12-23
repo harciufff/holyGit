@@ -252,12 +252,33 @@ priv fn clamp_wt_selection(mut s: holygit.AppState) {
     }
 }
 
+priv fn sorted_wts(s: holygit.AppState) -> Vec<holygit.WorktreeInfo> {
+    holygit.view_worktrees.sorted_worktrees(s.worktrees)
+}
+
+priv fn selected_wt(s: holygit.AppState) -> Option<holygit.WorktreeInfo> {
+    let list = sorted_wts(s)
+    if s.wt_selected < list.len() {
+        return Option.Some(list[s.wt_selected].clone())
+    }
+    Option.None
+}
+
+priv fn find_wt_by_path(s: holygit.AppState, path: str) -> Option<holygit.WorktreeInfo> {
+    for i in 0..s.worktrees.len() {
+        if s.worktrees[i].path == path {
+            return Option.Some(s.worktrees[i].clone())
+        }
+    }
+    Option.None
+}
+
 /// Reload repo data while preserving selection, scroll, view, overlay/filter and diff.
 /// Returns `true` when state changed and a redraw is needed, `false` for a no-op
 /// or a refresh queued behind a modal overlay. Never crashes on git failure.
 pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Process } {
-    // Refresh arrives mid-search or mid-confirm: hold it until the overlay closes.
-    if s.overlay == holygit.Overlay.Search || s.overlay == holygit.Overlay.ConfirmRevert {
+    // Refresh arrives mid-overlay: hold it until the overlay closes.
+    if s.overlay != holygit.Overlay.None {
         s.pending_refresh = true
         return false
     }
@@ -271,7 +292,10 @@ pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Proces
     let prev_view = s.view
     let prev_diff_hash = s.diff_hash.clone()
     let prev_diff_scroll = s.diff_scroll
-    let prev_wt_branch = if s.wt_selected < s.worktrees.len() { s.worktrees[s.wt_selected].branch.clone() } else { "" }
+    let prev_wt_branch = match selected_wt(s) {
+        Option.Some { value } => value.branch.clone(),
+        Option.None => "",
+    }
 
     // Load into locals first; keep the old data if git fails mid-flight.
     let commits_err = ""
@@ -316,6 +340,7 @@ pub fn reload_preserving(mut s: holygit.AppState) -> bool needs { std.sys.Proces
     if !worktrees_ok && s.worktrees.len() > 0 {
         new_worktrees = clone_worktrees(s.worktrees)
     }
+    new_worktrees = holygit.view_worktrees.sorted_worktrees(new_worktrees)
 
     let sig = data_sig(new_commits, new_branch, new_ahead, new_behind, new_worktrees)
     let had_prev = s.last_data_sig.len() > 0
@@ -458,6 +483,73 @@ priv fn typed_code(ev: terminal.Event) -> Option<u32> {
 priv fn open_help(mut s: holygit.AppState) -> tui.Action {
     s.overlay = holygit.Overlay.Help
     .Redraw
+}
+
+priv fn on_confirm_remove(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
+    if tui.matches_chord(tui.chord('y', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        let path = s.pending_path.clone()
+        let branch = s.pending_branch.clone()
+        let result = holygit.git.remove_worktree(s.repo, path)
+        s.pending_path = ""
+        s.pending_branch = ""
+        s.overlay = holygit.Overlay.None
+        match result {
+            Result.Ok { value } => {
+                s.status = if value.len() > 0u64 { value } else { "Removed worktree ${branch}" }
+                s.status_error = false
+                let _ = reload_preserving(mut s)
+            },
+            Result.Err { error } => {
+                s.status = error
+                s.status_error = true
+            },
+        }
+        flush_pending(mut s)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('n', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.pending_path = ""
+        s.pending_branch = ""
+        s.overlay = holygit.Overlay.None
+        flush_pending(mut s)
+        return .Redraw
+    }
+    .None
+}
+
+priv fn on_confirm_prune(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
+    if tui.matches_chord(tui.chord('y', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
+        let result = holygit.git.prune_worktrees(s.repo)
+        s.overlay = holygit.Overlay.None
+        match result {
+            Result.Ok { value } => {
+                s.status = if value.len() > 0u64 { value } else { "Pruned stale worktrees" }
+                s.status_error = false
+                let _ = reload_preserving(mut s)
+            },
+            Result.Err { error } => {
+                s.status = error
+                s.status_error = true
+            },
+        }
+        flush_pending(mut s)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('n', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.overlay = holygit.Overlay.None
+        flush_pending(mut s)
+        return .Redraw
+    }
+    .None
+}
+
+priv fn on_warning_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
+    if tui.matches_chord(tui.chord('w', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0), ev) {
+        s.overlay = holygit.Overlay.None
+        flush_pending(mut s)
+        return .Redraw
+    }
+    .None
 }
 
 priv fn on_confirm_revert(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Process } {
@@ -666,18 +758,29 @@ priv fn on_graph_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action 
     .None
 }
 
-priv fn on_worktrees_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action {
+priv fn on_worktrees_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs { std.sys.Stdio, std.sys.Process } {
     if tui.matches_chord(tui.chord('q', 0), ev) {
         s.quit = true
         return .Quit
     }
     let n = s.worktrees.len()
-    if tui.matches_chord(tui.chord('j', 0), ev) {
+    let cols: u64 = if s.wt_cols > 0u64 { s.wt_cols } else { 1u64 }
+    if tui.matches_chord(tui.chord('j', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0), ev) {
         if n > 0 && s.wt_selected + 1 < n { s.wt_selected += 1 }
         return .Redraw
     }
-    if tui.matches_chord(tui.chord('k', 0), ev) {
+    if tui.matches_chord(tui.chord('k', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_UP, 0), ev) {
         if s.wt_selected > 0 { s.wt_selected -= 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('h', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_LEFT, 0), ev) {
+        let col = s.wt_selected % cols
+        if col > 0u64 { s.wt_selected -= 1 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('l', 0), ev) || tui.matches_chord(tui.chord(terminal.KEY_RIGHT, 0), ev) {
+        let col = s.wt_selected % cols
+        if col + 1u64 < cols && s.wt_selected + 1u64 < n { s.wt_selected += 1 }
         return .Redraw
     }
     if tui.matches_chord(tui.chord('g', 0), ev) {
@@ -694,15 +797,99 @@ priv fn on_worktrees_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Act
         return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0), ev) {
-        if s.wt_selected < n {
-            let wt = s.worktrees[s.wt_selected]
-            s.filter = wt.branch.clone()
-            s.view = holygit.View.Graph
-            s.selected = 0
-            s.graph_top = 0
-            return .Redraw
+        match selected_wt(s) {
+            Option.Some { value } => {
+                let wt = value
+                s.filter = if wt.branch.len() > 0u64 { wt.branch.clone() } else if wt.head.len() >= 7u64 { wt.head[0..7].clone() } else { wt.head.clone() }
+                s.view = holygit.View.Graph
+                s.selected = 0
+                s.graph_top = 0
+                return .Redraw
+            },
+            Option.None => return .None,
         }
-        return .None
+    }
+    if tui.matches_chord(tui.chord('y', 0), ev) {
+        match selected_wt(s) {
+            Option.Some { value } => {
+                let ok = copy_osc52(value.path)
+                if ok {
+                    s.status = "Copied path"
+                    s.status_error = false
+                } else {
+                    s.status = "Clipboard write failed"
+                    s.status_error = true
+                }
+                return .Redraw
+            },
+            Option.None => return .None,
+        }
+    }
+    if tui.matches_chord(tui.chord('o', 0), ev) {
+        match selected_wt(s) {
+            Option.Some { value } => {
+                s.cd_path = value.path.clone()
+                s.quit = true
+                return .Quit
+            },
+            Option.None => return .None,
+        }
+    }
+    if tui.matches_chord(tui.chord('d', 0), ev) {
+        match selected_wt(s) {
+            Option.Some { value } => {
+                let wt = value
+                if wt.is_main {
+                    s.status = "Cannot remove the main worktree"
+                    s.status_error = true
+                    return .Redraw
+                }
+                if wt.path == s.repo || wt.bare {
+                    s.status = "Cannot remove the current worktree"
+                    s.status_error = true
+                    return .Redraw
+                }
+                if wt.locked {
+                    s.status = "Worktree is locked — unlock it first"
+                    s.status_error = true
+                    return .Redraw
+                }
+                s.pending_path = wt.path.clone()
+                s.pending_branch = if wt.branch.len() > 0u64 { wt.branch.clone() } else { wt.head.clone() }
+                s.overlay = holygit.Overlay.ConfirmRemove
+                return .Redraw
+            },
+            Option.None => return .None,
+        }
+    }
+    if tui.matches_chord(tui.chord('p', 0), ev) {
+        s.overlay = holygit.Overlay.ConfirmPrune
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('L', 0), ev) {
+        match selected_wt(s) {
+            Option.Some { value } => {
+                let wt = value
+                let want = !wt.locked
+                match holygit.git.lock_worktree(s.repo, wt.path.clone(), want) {
+                    Result.Ok { value } => {
+                        s.status = if value.len() > 0u64 { value } else if want { "Locked ${wt.branch}" } else { "Unlocked ${wt.branch}" }
+                        s.status_error = false
+                        let _ = reload_preserving(mut s)
+                    },
+                    Result.Err { error } => {
+                        s.status = error
+                        s.status_error = true
+                    },
+                }
+                return .Redraw
+            },
+            Option.None => return .None,
+        }
+    }
+    if tui.matches_chord(tui.chord('w', 0), ev) {
+        s.overlay = holygit.Overlay.WarningList
+        return .Redraw
     }
     if tui.matches_chord(tui.chord(terminal.KEY_TAB, 0), ev) {
         s.view = holygit.View.Graph
@@ -770,6 +957,15 @@ pub fn on_key(mut s: holygit.AppState, ev: terminal.Event) -> tui.Action needs {
     if s.overlay == holygit.Overlay.ConfirmRevert {
         return on_confirm_revert(mut s, ev)
     }
+    if s.overlay == holygit.Overlay.ConfirmRemove {
+        return on_confirm_remove(mut s, ev)
+    }
+    if s.overlay == holygit.Overlay.ConfirmPrune {
+        return on_confirm_prune(mut s, ev)
+    }
+    if s.overlay == holygit.Overlay.WarningList {
+        return on_warning_key(mut s, ev)
+    }
 
     flush_pending(mut s)
     match s.view {
@@ -790,6 +986,7 @@ fn status_line(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let repo_name = if s.repo_name.len() > 0 { s.repo_name.clone() } else { s.repo.clone() }
     let branch = if s.branch.len() > 0 { s.branch.clone() } else { "-".clone() }
     v.row_keyed("status", width: .Fill, height: .fixed(1), gap: 1, background: base.raised, padding: .x(1)) { v =>
+        v.text("holyGit", foreground: th.accent, bold: true)
         v.text(repo_name, foreground: th.accent, bold: true)
         v.text(branch, foreground: th.fg, bold: true)
         v.text("↑${s.ahead} ↓${s.behind}", foreground: th.dim, dim: true)
@@ -813,21 +1010,28 @@ priv fn help_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let _ = s
     let vw = v.width()
     let vh = v.height()
-    let w = if vw < 58u16 { vw } else { 58u16 }
-    let h0 = 17u16
+    let w = if vw < 60u16 { vw } else { 60u16 }
+    let h0 = 24u16
     let h = if vh < h0 { vh } else { h0 }
     tui.kit.modal(mut v, "help", "holyGit keys", width: .fixed(w), height: .fixed(h)) { v =>
-        v.text("j / k       move selection", foreground: .{})
+        v.text("j/k/h/l     move selection / grid", foreground: .{})
         v.text("g / G       top / bottom")
         v.text("Ctrl-d/u    half page")
         v.text("/           search subjects and hashes")
-        v.text("Enter       open diff")
+        v.text("Enter       open diff / filter graph")
         v.text("r           revert selected commit")
         v.text("u           undo last holyGit action")
-        v.text("y           copy full hash")
+        v.text("y           copy hash / copy path")
         v.text("Tab         graph <-> worktrees")
         v.text("R           refresh")
         v.text("q           quit")
+        v.text("Worktrees")
+        v.text("Enter       filter graph to branch")
+        v.text("o           cd to worktree on exit")
+        v.text("d / p       remove / prune worktree")
+        v.text("L           lock / unlock worktree")
+        v.text("w           dirty conflict warnings")
+        v.text("Esc         clear filter")
         v.text("? / Esc     close help", dim: true)
     }
 }
@@ -862,6 +1066,90 @@ priv fn confirm_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     }
 }
 
+priv fn confirm_remove_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
+    let base = v.theme()
+    let th = holygit.Theme.from_tui(base)
+    let vw = v.width()
+    let vh = v.height()
+    let cmd = "git worktree remove --force ${s.pending_path}"
+    let want_w = cmd.len() + 6u64
+    let w0 = if want_w > 76u64 { 76u16 } else { want_w.to_u16() }
+    let w = if vw < w0 { vw } else { w0 }
+    let h0 = 11u16
+    let h = if vh < h0 { vh } else { h0 }
+    let dirty_line = match find_wt_by_path(s, s.pending_path) {
+        Option.Some { value } => {
+            let w = value
+            if w.staged == 0u64 && w.unstaged == 0u64 && w.untracked == 0u64 && w.conflicted == 0u64 {
+                "Clean worktree: nothing uncommitted would be lost.".clone()
+            } else {
+                "Would discard: S${w.staged} M${w.unstaged} ?${w.untracked} U${w.conflicted}".clone()
+            }
+        },
+        Option.None => "Worktree data unavailable.".clone(),
+    }
+    tui.kit.modal(mut v, "confirm-remove", "Remove worktree", width: .fixed(w), height: .fixed(h)) { v =>
+        v.text("Branch: ${s.pending_branch}", foreground: th.fg)
+        v.text("Path: ${s.pending_path}", foreground: th.dim)
+        v.text(dirty_line, foreground: th.yellow)
+        v.text(cmd, foreground: th.yellow, wrap: true)
+        v.text("The branch is kept; only the worktree directory is removed.", foreground: th.dim, dim: true)
+        v.text("y confirm   n cancel", foreground: th.fg, bold: true)
+    }
+}
+
+priv fn confirm_prune_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
+    let base = v.theme()
+    let th = holygit.Theme.from_tui(base)
+    let vw = v.width()
+    let vh = v.height()
+    let count = 0u64
+    for i in 0..s.worktrees.len() {
+        if s.worktrees[i].prunable { count += 1u64 }
+    }
+    let w0 = if vw < 74u16 { vw } else { 74u16 }
+    let h0: u16 = 8u16 + if count > 6u64 { 6u16 } else { count.to_u16() }
+    let h = if vh < h0 { vh } else { h0 }
+    tui.kit.modal(mut v, "confirm-prune", "Prune worktrees", width: .fixed(w0), height: .fixed(h)) { v =>
+        if count == 0u64 {
+            v.text("No prunable worktrees.", foreground: th.dim, dim: true)
+        } else {
+            for i in 0..s.worktrees.len() {
+                let w = s.worktrees[i]
+                if w.prunable {
+                    let reason = if w.prunable_reason.len() > 0u64 { " (${w.prunable_reason})" } else { "" }
+                    v.text("- ${w.path}${reason}", foreground: th.fg)
+                }
+            }
+        }
+        v.text("git worktree prune", foreground: th.yellow)
+        v.text("Only stale worktree metadata is removed.", foreground: th.dim, dim: true)
+        v.text("y confirm   n cancel", foreground: th.fg, bold: true)
+    }
+}
+
+priv fn warning_overlay(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
+    let base = v.theme()
+    let th = holygit.Theme.from_tui(base)
+    let vw = v.width()
+    let vh = v.height()
+    let lines = holygit.conflicts.warning_lines(s.worktrees)
+    let w0 = if vw < 74u16 { vw } else { 74u16 }
+    let n = if lines.len() > 8u64 { 8u64 } else { lines.len() }
+    let h0: u16 = 7u16 + n.to_u16()
+    let h = if vh < h0 { vh } else { h0 }
+    tui.kit.modal(mut v, "warning-list", "Dirty conflict warnings", width: .fixed(w0), height: .fixed(h)) { v =>
+        if lines.len() == 0u64 {
+            v.text("No overlapping dirty files between worktrees.", foreground: th.dim, dim: true)
+        } else {
+            for i in 0..n {
+                v.text(lines[i], foreground: th.yellow)
+            }
+        }
+        v.text("w / Esc close", foreground: th.fg, bold: true)
+    }
+}
+
 pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
     let base = v.theme()
     let _ = base
@@ -880,6 +1168,12 @@ pub fn draw(s: holygit.AppState, mut v: tui.View<holygit.Msg>) {
             search_overlay(s, mut v)
         } else if s.overlay == holygit.Overlay.ConfirmRevert {
             confirm_overlay(s, mut v)
+        } else if s.overlay == holygit.Overlay.ConfirmRemove {
+            confirm_remove_overlay(s, mut v)
+        } else if s.overlay == holygit.Overlay.ConfirmPrune {
+            confirm_prune_overlay(s, mut v)
+        } else if s.overlay == holygit.Overlay.WarningList {
+            warning_overlay(s, mut v)
         }
     }
 }

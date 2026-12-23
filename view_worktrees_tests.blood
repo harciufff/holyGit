@@ -15,7 +15,7 @@ priv fn first_row_with(app: tui.TestApp<holygit.Msg>, needle: str) -> u64 {
     9999u64
 }
 
-test "worktrees cards render branch path dirty and subject" {
+test "worktrees cards render branch path dirty counts and subjects" {
     let s = fixture_state()
     let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     app.tick(1_766_500_100_000_000_000u64)
@@ -28,50 +28,99 @@ test "worktrees cards render branch path dirty and subject" {
     assert app.contains("fix: lane colors stable per branch")
     assert app.contains("docs: initial commit")
     assert app.contains("↑3") && app.contains("↓1")
-    assert app.contains("~ 2 unstaged") && app.contains("? 1 untracked")
-    assert app.contains("● 1 staged")
+    assert app.contains("S1")
+    assert app.contains("M2")
+    assert app.contains("?1")
+    assert app.contains("● clean")
+    assert app.contains("[main]")
     assert app.contains("ago")
 }
 
-test "main worktree card is first" {
+test "grid uses 3 columns at 140, 2 at 100 and 1 at 70" {
     let s = fixture_state()
-    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
-    let _ = app.draw { v => draw(s, mut v) }
-    let main_row: u64 = first_row_with(app, "/tmp/holygit-fixture ")
-    let main_row2: u64 = first_row_with(app, "/tmp/holygit-fixture")
-    let graph_row: u64 = first_row_with(app, "/tmp/holygit-fixture-lanes/graph")
-    assert main_row2 < graph_row
-    let _ = main_row
-    let header: u64 = first_row_with(app, "Worktrees")
-    assert header < main_row2
+    let app140: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(140u16, 30u16)
+    let _ = app140.draw { v => draw(s, mut v) }
+    let r0 = first_row_with(app140, "/tmp/holygit-fixture-lanes/graph")
+    assert r0 < 9999u64
+    assert app140.row(r0).contains("/tmp/holygit-fixture-lanes/git")
+    assert app140.row(r0).contains("/tmp/holygit-fixture")
+
+    let app100: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
+    let _ = app100.draw { v => draw(s, mut v) }
+    let r1 = first_row_with(app100, "/tmp/holygit-fixture-lanes/graph")
+    assert r1 < 9999u64
+    assert app100.row(r1).contains("/tmp/holygit-fixture")
+    assert !app100.row(r1).contains("/tmp/holygit-fixture-lanes/git")
+    assert first_row_with(app100, "/tmp/holygit-fixture-lanes/git") > r1
+
+    let app70: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(70u16, 30u16)
+    let _ = app70.draw { v => draw(s, mut v) }
+    let a = first_row_with(app70, "/tmp/holygit-fixture")
+    let b = first_row_with(app70, "/tmp/holygit-fixture-lanes/graph")
+    let c = first_row_with(app70, "/tmp/holygit-fixture-lanes/git")
+    assert a < 9999u64 && b < 9999u64 && c < 9999u64
+    assert a != b && b != c && a != c
+    assert b > a && c > b
 }
 
-test "selected card is visually distinguishable and moves with wt_selected" {
+test "selected card marker moves with wt_selected" {
     let s = fixture_state()
     s.wt_selected = 0u64
     let app0: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app0.draw { v => draw(s, mut v) }
-    assert app0.contains("▌")
-    assert first_row_with(app0, "▌") == first_row_with(app0, "main")
+    let sel0: u64 = first_row_with(app0, "▸")
+    assert sel0 < 9999u64
+    assert app0.row(sel0).contains("main")
 
     s.wt_selected = 1u64
     let app1: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
     let _ = app1.draw { v => draw(s, mut v) }
-    let sel_row: u64 = first_row_with(app1, "▌")
-    assert sel_row < 9999u64
-    assert app1.row(sel_row).contains("lane/graph")
+    let sel1: u64 = first_row_with(app1, "▸")
+    assert sel1 < 9999u64
+    assert app1.row(sel1).contains("lane/graph")
     assert app1.ansi_str() != app0.ansi_str()
 }
 
-test "narrow 60 col keeps branch names and drops path" {
+test "narrow 70 col keeps branch names paths and subjects" {
     let s = fixture_state()
-    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(60u16, 24u16)
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(70u16, 40u16)
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("main")
     assert app.contains("lane/graph")
     assert app.contains("lane/git")
-    assert !app.contains("/tmp/holygit-fixture-lanes/graph")
+    assert app.contains("/tmp/holygit-fixture-lanes/graph")
     assert app.contains("feat: merge lane/graph into main")
+}
+
+test "badges show locked prunable bare upstream gone and conflicted" {
+    let s = fixture_state()
+    s.worktrees[1].locked = true
+    s.worktrees[1].locked_reason = "agent busy".clone()
+    s.worktrees[1].upstream_gone = true
+    s.worktrees[1].conflicted = 2u64
+    s.worktrees[2].prunable = true
+    s.worktrees[2].prunable_reason = "missing path".clone()
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 30u16)
+    let _ = app.draw { v => draw(s, mut v) }
+    assert app.contains("[locked]")
+    assert app.contains("agent busy")
+    assert app.contains("upstream gone")
+    assert app.contains("U2")
+    assert app.contains("[prunable]")
+    assert app.contains("missing path")
+    assert app.contains("[main]")
+    assert !app.contains("[bare]")
+
+    let b = holygit.AppState.new("/tmp/bare")
+    b.worktrees.push(holygit.WorktreeInfo {
+        branch: "".clone(), path: "/tmp/bare.git".clone(), is_main: false,
+        last_subject: "chore: bare".clone(), last_time: 1766500000, bare: true,
+        head: "abcdef1234567890".clone(),
+    })
+    let app2: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
+    let _ = app2.draw { v => draw(b, mut v) }
+    assert app2.contains("(bare)")
+    assert app2.contains("[bare]")
 }
 
 test "empty worktree list shows calm empty message" {
@@ -80,20 +129,57 @@ test "empty worktree list shows calm empty message" {
     let _ = app.draw { v => draw(s, mut v) }
     assert app.contains("Worktrees")
     assert app.contains("No worktrees")
+    assert app.contains("Tab back to graph")
 }
 
-test "detached worktree shows detached label" {
+test "single worktree renders full-width card" {
+    let s = holygit.AppState.new("/tmp/solo")
+    s.worktrees.push(holygit.WorktreeInfo {
+        branch: "main".clone(), path: "/tmp/solo".clone(), is_main: true,
+        ahead: 2, staged: 1, last_subject: "docs: solo".clone(), last_time: 1766500000,
+        head: "a1b2c3d4e5f6".clone(),
+    })
+    let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(100u16, 24u16)
+    let _ = app.draw { v => draw(s, mut v) }
+    assert app.contains("main")
+    assert app.contains("/tmp/solo")
+    assert app.contains("docs: solo")
+    assert app.contains("S1")
+    assert app.contains("↑2")
+    assert !app.contains("lane/graph")
+}
+
+test "detached worktree shows detached label and head" {
     let s = holygit.AppState.new("/tmp/empty")
     s.worktrees.push(holygit.WorktreeInfo {
         branch: "".clone(), path: "/tmp/empty-detached".clone(), is_main: false,
         ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0,
         last_subject: "chore: detached head".clone(), last_time: 1766500000, detached: true,
+        head: "deadbeef1234567890".clone(),
     })
     let app: tui.TestApp<holygit.Msg> = tui.TestApp.new<holygit.Msg>(80u16, 24u16)
     let _ = app.draw { v => draw(s, mut v) }
-    assert app.contains("(detached)")
+    assert app.contains("detached @deadbee")
     assert app.contains("chore: detached head")
+    assert app.contains("● clean")
     assert !app.contains("↑") && !app.contains("↓")
+}
+
+test "contract_path contracts home prefix only on segment boundary" {
+    assert contract_path("/home/u/repo", "/home/u") == "~/repo"
+    assert contract_path("/home/u", "/home/u") == "~"
+    assert contract_path("/home/u2/repo", "/home/u") == "/home/u2/repo"
+    assert contract_path("/tmp/x", "/home/u") == "/tmp/x"
+    assert contract_path("/home/u/repo", "") == "/home/u/repo"
+}
+
+test "grid_cols thresholds" {
+    assert grid_cols(140u16) == 3u64
+    assert grid_cols(120u16) == 3u64
+    assert grid_cols(119u16) == 2u64
+    assert grid_cols(80u16) == 2u64
+    assert grid_cols(79u16) == 1u64
+    assert grid_cols(70u16) == 1u64
 }
 
 test "relative_time formatting" {
